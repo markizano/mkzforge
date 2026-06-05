@@ -2,6 +2,8 @@
 Video processing functions.
 Input a path to a video, perform some operation on it, output the updated/transmuted video.
 Some functions take a video path to inspect and output a filter complex to execute against it.
+This is where most of the functionality lives. Small bite-sized operations in each function with a
+simple interface. Allows for modularity and very common re-use of functionality.
 '''
 import os
 import sys
@@ -13,7 +15,11 @@ from copy import deepcopy as copy
 from mkzforge import getLogger, utils
 log = getLogger(__name__)
 
-def newProject(resource: str, **kwargs) -> int:
+def newProject(resource: str) -> int:
+    '''
+    New project template.
+    Ensures we have the minimal configuration required to start a MKZ Forge project.
+    '''
     if not os.path.exists(resource):
         log.info(f"Creating new resource directory in {resource}.")
         os.makedirs(resource, exist_ok=True)
@@ -30,11 +36,122 @@ def newProject(resource: str, **kwargs) -> int:
         utils.save([])
     log.info('Created new project directory in current working directory.')
 
+def newVideo(resource: str|list[dict]) -> dict:
+    '''
+    Generate a video config to append to the mkzforge.yml configuration.
+    If title or description are empty in the config defaults, they will be auto-generated from
+    subtitles.
+
+    Returns: The video configuration you can add to `mkzforge.yml`.
+    Notes: Accepts string mostly. In the case a list of dictionaries is provided, assumes the data
+    structure is already formatted to expectations.
+    I do this because I want this function to be the source of all instances of `video_cfg` if we
+    are creating a new data structure. This ensures a consistent interface for all video configs.
+    '''
+    log.info(f'Generating \x1b[1m{resource}\x1b[0m to add to mkzforge.yml configuration.')
+    if isinstance(resource, str):
+        vidinput = [
+            { 'i': resource },
+        ]
+    else:
+        vidinput = resource
+    return {
+        'input': vidinput,
+        'output': f'build/{utils.filename(resource)}.mp4',
+        'metadata': {},
+        'attributes': [],
+        'movflags': ['+faststart'],
+    }
+
+def updateVideo(video_cfg: dict, **kwargs) -> dict:
+    '''
+    Once we have more details about a video, update the data structure accordingly.
+
+    title: str -- Assign the metadata title.
+    description: str -- Assign the metadata description.
+    subs: dict[str, str] -- key-value mapping of language:filename for subtitles.
+    filter_complex: list[str] -- List of strings to use for the filter complex. By default
+        include the standard hard-sub filter complex.
+    '''
+    log.info(f'Updating video attributes and metadata: {video_cfg}')
+
+    # If metadata is defined, then assign it where it belongs in the data structure.
+    for metadata in ['title', 'description']:
+        if metadata in kwargs and kwargs[metadata]:
+            video_cfg['metadata'][metadata] = kwargs[metadata]
+
+    if 'attributes' in kwargs and kwargs['attributes']:
+        for attribute in kwargs['attributes']:
+            if attribute not in video_cfg['attributes']:
+                video_cfg['attributes'].append(attribute)
+
+    if 'output' in kwargs and kwargs['output']:
+        video_cfg['output'] = kwargs['output']
+
+    if 'subs' in kwargs and kwargs['subs']:
+        if 'subs' not in video_cfg['attributes']:
+            video_cfg['attributes'].append('subs')
+        if 'map' not in video_cfg:
+            video_cfg['map'] = {}
+        if 'languages' not in video_cfg:
+            video_cfg['languages'] = []
+        for idx, sub in enumerate(kwargs['subs']):
+            lang, srtfile = sub
+            langcode = f'{lang}:{idx}'
+            if langcode not in video_cfg['languages']:
+                video_cfg['languages'].append(langcode)
+            i = len(video_cfg['input'])
+            video_cfg['map'][lang] = f'{i}:s'
+            if not utils.hasInput([video_cfg], srtfile):
+                video_cfg['input'].append({'i': srtfile})
+
+    if 'filter_complex' in kwargs:
+        if kwargs['filter_complex']:
+            video_cfg['filter_complex'] = kwargs['filter_complex']
+        else:
+            # Build video filter chain with rotation handling
+            video_filters = []
+
+            # Remember: https://www.abyssale.com/blog/how-to-change-the-appearances-of-subtitles-with-ffmpeg
+            # @TODO: Detect when split screen OBS view and change font settings.
+            font_style = ','.join([
+                'Alignment=0',
+                'PrimaryColour=&H00FFFFFF',
+                'FontName=Impact',
+                'OutlineColour=&H40000000',
+                'BorderStyle=3',
+                'Fontsize=14',
+                'MarginV=60',
+                'MarginL=30'
+            ])
+            # Get the first SRT file as input.
+            srtfile = None
+            for inputVid in video_cfg['input']:
+                if inputVid['i'].endswith('.srt'):
+                    srtfile = inputVid['i']
+                    break
+            if srtfile == None:
+                raise ValueError(f'Input video has no SRT file: {video_cfg}')
+            video_filters.append(f"subtitles={srtfile}:force_style='{font_style}'")
+
+            # Build filter_complex with standard processing
+            video_filter_str = ','.join(video_filters)
+            video_cfg['filter_complex'] = [
+                f"[0:v]{video_filter_str}[video]",
+                # f"[0:a]volume=1.5,afftdn=nr=10:nf=-20:tn=1,equalizer=f=623:w=3.5:t=h:g=-15:n=1,asetpts=NB_CONSUMED_SAMPLES/SR/TB[audio]"
+                f"[0:a]volume=1.5,asetpts=PTS-STARTPTS[audio]"
+            ]
+
+    log.info(f'New Video config: {video_cfg}')
+    return video_cfg
+
 def mp4tomkv(resource: str) -> str:
     '''
     Convert an MP4 file to MKV.
     Strip metadata and video sidedata.
     Compress using crf=28.
+    This is exclusively a pre-processing step and doesn't alter the main config.
+    Hence why it doesn't commit the receipt to disk in the `mkzforge.yml`.
     '''
     log.info(f'Converting {resource} to mkv.')
     if resource.endswith('.mkv'):
@@ -211,9 +328,12 @@ def detectSilence(resource: str, **kwargs) -> list[str]:
 
 def removeSilence(mkzforge_cfg: dict, resource: str, **kwargs) -> str:
     '''
+    @mkzforge.yml
     Process a video to remove silent segments and output to build/ directory.
     If the input is MP4, also handles conversion to MKV with CRF 28.
     Returns the path to the trimmed video.
+    Since this changes the mkzforge configuration, commit the change to disk when the video gets
+    updated.
     '''
     # Get silence filters
     silence_filters = detectSilence(resource, **kwargs)
@@ -227,6 +347,7 @@ def removeSilence(mkzforge_cfg: dict, resource: str, **kwargs) -> str:
     output = f'build/{utils.filename(resource)}.mkv'
     updateVideo(video_cfg, output=output, filter_complex=silence_filters)
     mkzforge_cfg['videos'].append(video_cfg)
+    utils.save(mkzforge_cfg['videos'])
     log.info(f'Processing silence removal for \x1b[1m{resource}\x1b[0m...')
     cv = compileVideo(video_cfg, **kwargs)
     if cv != 0:
@@ -234,107 +355,6 @@ def removeSilence(mkzforge_cfg: dict, resource: str, **kwargs) -> str:
     else:
         log.info(f'Successfully created silence-trimmed video at \x1b[1m{output}\x1b[0m!')
     return output
-
-def newVideo(resource: str) -> dict:
-    '''
-    Generate a video config to append to the mkzforge.yml configuration.
-    If title or description are empty in the config defaults, they will be auto-generated from
-    subtitles.
-
-    Returns: The video configuration you can add to `mkzforge.yml`.
-    '''
-    log.info(f'Generating \x1b[1m{resource}\x1b[0m to add to mkzforge.yml configuration.')
-    return {
-        'input': [
-            { 'i': resource },
-        ],
-        'output': f'build/{utils.filename(resource)}.mp4',
-        'metadata': {},
-        'attributes': [],
-        'movflags': ['+faststart'],
-    }
-
-def updateVideo(video_cfg: dict, **kwargs) -> dict:
-    '''
-    Once we have more details about a video, update the data structure accordingly.
-
-    title: str -- Assign the metadata title.
-    description: str -- Assign the metadata description.
-    subs: dict[str, str] -- key-value mapping of language:filename for subtitles.
-    filter_complex: list[str] -- List of strings to use for the filter complex. By default
-        include the standard hard-sub filter complex.
-    '''
-    log.info(f'Updating video attributes and metadata: {video_cfg}')
-
-    # If metadata is defined, then assign it where it belongs in the data structure.
-    for metadata in ['title', 'description']:
-        if metadata in kwargs and kwargs[metadata]:
-            video_cfg['metadata'][metadata] = kwargs[metadata]
-
-    if 'attributes' in kwargs and kwargs['attributes']:
-        for attribute in kwargs['attributes']:
-            if attribute not in video_cfg['attributes']:
-                video_cfg['attributes'].append(attribute)
-
-    if 'output' in kwargs and kwargs['output']:
-        video_cfg['output'] = kwargs['output']
-
-    if 'subs' in kwargs and kwargs['subs']:
-        if 'subs' not in video_cfg['attributes']:
-            video_cfg['attributes'].append('subs')
-        if 'map' not in video_cfg:
-            video_cfg['map'] = {}
-        if 'languages' not in video_cfg:
-            video_cfg['languages'] = []
-        for idx, sub in enumerate(kwargs['subs']):
-            lang, srtfile = sub
-            langcode = f'{lang}:{idx}'
-            if langcode not in video_cfg['languages']:
-                video_cfg['languages'].append(langcode)
-            i = len(video_cfg['input'])
-            video_cfg['map'][lang] = f'{i}:s'
-            if not utils.hasInput([video_cfg], srtfile):
-                video_cfg['input'].append({'i': srtfile})
-
-    if 'filter_complex' in kwargs:
-        if kwargs['filter_complex']:
-            video_cfg['filter_complex'] = kwargs['filter_complex']
-        else:
-            # Build video filter chain with rotation handling
-            video_filters = []
-
-            # Remember: https://www.abyssale.com/blog/how-to-change-the-appearances-of-subtitles-with-ffmpeg
-            # @TODO: Detect when split screen OBS view and change font settings.
-            font_style = ','.join([
-                'Alignment=0',
-                'PrimaryColour=&H00FFFFFF',
-                'FontName=Impact',
-                'OutlineColour=&H40000000',
-                'BorderStyle=3',
-                'Fontsize=14',
-                'MarginV=60',
-                'MarginL=30'
-            ])
-            # Get the first SRT file as input.
-            srtfile = None
-            for inputVid in video_cfg['input']:
-                if inputVid['i'].endswith('.srt'):
-                    srtfile = inputVid['i']
-                    break
-            if srtfile == None:
-                raise ValueError(f'Input video has no SRT file: {video_cfg}')
-            video_filters.append(f"subtitles={srtfile}:force_style='{font_style}'")
-
-            # Build filter_complex with standard processing
-            video_filter_str = ','.join(video_filters)
-            video_cfg['filter_complex'] = [
-                f"[0:v]{video_filter_str}[video]",
-                # f"[0:a]volume=1.5,afftdn=nr=10:nf=-20:tn=1,equalizer=f=623:w=3.5:t=h:g=-15:n=1,asetpts=NB_CONSUMED_SAMPLES/SR/TB[audio]"
-                f"[0:a]volume=1.5,asetpts=PTS-STARTPTS[audio]"
-            ]
-
-    log.info(f'New Video config: {video_cfg}')
-    return video_cfg
 
 def preProcessResources(mkzforge_cfg: dict, **kwargs) -> str:
     '''
@@ -350,27 +370,21 @@ def preProcessResources(mkzforge_cfg: dict, **kwargs) -> str:
     concat_filter_complex = []
     for i, resource in enumerate(utils.getResources()):
         if utils.hasInput(mkzforge_cfg['videos'], resource): continue
-        mp4tomkv(resource)
-        trimmed_video = removeSilence(mkzforge_cfg, resource, **kwargs)
+        compressed = mp4tomkv(resource)
+        trimmed_video = removeSilence(mkzforge_cfg, compressed, **kwargs)
         to_concat.append({'i': trimmed_video})
         # Workaround to the merge filters util below.
         concat_filter_complex.append(f'[{i}:v]null[v{i}]')
         concat_filter_complex.append(f'[{i}:a]anull[a{i}]')
     # Once we are done iterating videos that need compress & cut, combine them.
     concat_filter_complex.extend(utils.mergefilters(to_concat))
-    name = kwargs.get('name', os.path.basename(os.getcwd()))
+    name = utils.name()
     outfile = f'resources/{name}.mkv'
     if os.path.exists(outfile):
         log.warning(f'The {outfile} exists, writing to `resources/_{name}.mkv`')
         outfile = f'resources/_{name}.mkv'
-    video_cfg = {
-        'input': to_concat,
-        'output': outfile,
-        'filter_complex': concat_filter_complex,
-        'metadata': {},
-        'attributes': [],
-        'movflags': ['+faststart'],
-    }
+    video_cfg = newVideo(to_concat)
+    updateVideo(video_cfg, output=outfile, filter_complex=concat_filter_complex)
     mkzforge_cfg['videos'].append(video_cfg)
     utils.save(mkzforge_cfg['videos'])
     cv = compileVideo(video_cfg, **kwargs)
@@ -388,6 +402,7 @@ def detectState(mkzforge_cfg: dict, **kwargs) -> tuple[dict, str]:
     mp4s = utils.getMP4s()
     if len(mp4s) >1:
         resource = preProcessResources(mkzforge_cfg, **kwargs)
+        video_cfg = newVideo(resource)
     elif len(mp4s) == 1:
         mkv = mp4tomkv(mp4s[0])
         # cut-silence from video.
@@ -439,6 +454,8 @@ def detectState(mkzforge_cfg: dict, **kwargs) -> tuple[dict, str]:
             else:
                 log.info(f'Found {resource} in mkzforge.yml.')
                 video_cfg = mkzforge_cfg['videos'][idx]
+        else:
+            raise ValueError('Huh? No resources to process? Did you upload a file???')
     return video_cfg, resource
 
 def _inputToFluidArgs(raw_input_video: str|dict) -> tuple[str, dict]:

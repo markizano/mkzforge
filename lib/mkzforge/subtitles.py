@@ -12,7 +12,7 @@ log = getLogger(__name__)
 
 # I know this isn't an end-all solution, but it handles 80% of the cases Whisper gets it wrong.
 markizano = re.compile(r'm[ae]r\w*[ao]no', re.I)
-kizano = re.compile(r'\bk[iu][sz][ao]n[oa]', re.I)
+kizano = re.compile(r'\b[kg][iu][sz][ao]n[oa]s?', re.I)
 draconus = re.compile(r'dr[au]c[ao]nis', re.I)
 tanninovian = re.compile(r't[ae]nn?[aie]n?n?o[bv]?i?[ae]n', re.I)
 # Caligrapher's marks

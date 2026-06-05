@@ -31,6 +31,12 @@ def filename(path: str) -> str:
     '''
     return os.path.splitext(os.path.basename(path))[0]
 
+def name() -> str:
+    '''
+    Detect the name of this instance.
+    '''
+    return os.path.basename(os.getcwd())
+
 def hasInput(videos: list[dict], artifact: str) -> bool:
     '''
     Check the list of videos.
@@ -77,27 +83,27 @@ def save(videos: list[dict]) -> None:
     Write mkzforge.yml updates to disk.
     '''
     log.info('Writing out mkzforge.yml configuration...')
-    write_yaml('mkzforge.yml', { 'videos': videos })
+    write_yaml('mkzforge.yml', { 'name': name(), 'videos': videos })
     log.info('Done writing out mkzforge.yml configuration!')
 
 def getMP4s() -> list[str]:
     '''
     List all MP4 files in the resources folder.
     '''
-    return glob('resources/*.mp4')
+    return sorted(glob('resources/*.mp4'))
 
 def getResources() -> list[str]:
     '''
     List all resources in the resources folder.
     '''
-    return glob('resources/*.mp4') + glob('resources/*.mkv')
+    return sorted(glob('resources/*.mp4') + glob('resources/*.mkv'))
 
 def getTranscripts() -> list[str]:
     '''
     List all whisper transcripts.
     These are the TXT files in the `build/` folder.
     '''
-    return glob('build/*.txt')
+    return sorted(glob('build/*.txt'))
 
 def mergefilters(segments: list) -> list[str]:
     '''

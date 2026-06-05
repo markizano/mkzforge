@@ -107,7 +107,6 @@ def normalize(cfg: dict) -> int:
     log.info('Normalizing videos to produce compressed subtitled videos with metadata attached.')
     # There's no video config to consider. So determine language as soon as possible.
     mkzforge_cfg = utils.load()
-    cfg['name'] = os.path.basename(os.getcwd())
     video_cfg, resource = videos.detectState(mkzforge_cfg, **cfg)
     subtitles.genSubtitles(video_cfg, resource, **cfg)
     metadata.generateMetadata(video_cfg, 'description', **cfg)
