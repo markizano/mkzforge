@@ -12,13 +12,15 @@ import time
 import ffmpeg
 from ffmpeg.errors import FFmpegError
 from copy import deepcopy as copy
-from mkzforge import getLogger, utils
+from mkzforge import getLogger, utils, types
 log = getLogger(__name__)
 
 def newProject(resource: str) -> int:
     '''
+    @chdir()
     New project template.
     Ensures we have the minimal configuration required to start a MKZ Forge project.
+    Changes the process working directory into this project so future methods can expect getcwd() to be correct.
     '''
     if not os.path.exists(resource):
         log.info(f"Creating new resource directory in {resource}.")
@@ -226,6 +228,32 @@ def getVideoRotation(resource: str) -> int:
         log.warning(f'Could not detect rotation for {resource}: {e}')
         return 0
 
+def getVideoOrientation(resource: str) -> types.Orientation:
+    '''
+    Read video metadata to get the orientation.
+    Returns 'landscape' or 'portrait' based on display dimensions after rotation.
+    '''
+    log.info(f'Detecting orientation for {resource}...')
+    try:
+        probe_stream = (
+            ffmpeg.FFmpeg(executable=os.getenv('FFPROBE_BIN', "ffprobe"))
+            .option('v', 'quiet')
+            .option('select_streams', 'v:0')
+            .option('show_entries', 'stream=width,height')
+            .option('of', 'csv=p=0')
+            .input(resource)
+        )
+        width, height = map(int, probe_stream.execute().decode('utf-8').strip().split(','))
+        rotation = getVideoRotation(resource)
+        if rotation in (90, 270):
+            width, height = height, width
+        orientation: types.Orientation = 'landscape' if width >= height else 'portrait'
+        log.info(f'Detected orientation: {orientation} ({width}x{height}) for {resource}')
+        return orientation
+    except Exception as e:
+        log.warning(f'Could not detect orientation for {resource}: {e}')
+        return 'landscape'
+
 def detectSilence(resource: str, **kwargs) -> list[str]:
     '''
     Detect silence in a video file and return filter_complex strings to remove silent segments.
@@ -398,15 +426,21 @@ def detectState(mkzforge_cfg: dict, **kwargs) -> tuple[dict, str]:
     Detect the current state of the environment based on the `mkzforge.yml` config and which
     resources are present on disk.
     Gets the active video configuration and the active resource we should be processing.
+    Use case: If we start the pipeline in a partial state, this should detect that and return the
+    most recent `video_cfg` and `resource` for what should be processed next.
     '''
     mp4s = utils.getMP4s()
+    # If we have more than one MP4 file, run the pre-process function to convert to MKV, cut
+    # silence and concat. Return a new video config based on the concat result.
     if len(mp4s) >1:
         resource = preProcessResources(mkzforge_cfg, **kwargs)
         video_cfg = newVideo(resource)
+    # Otherwise, if we have a single MP4 file, setup to process this like normal.
     elif len(mp4s) == 1:
+        # First compress the video and remove the silence.
         mkv = mp4tomkv(mp4s[0])
-        # cut-silence from video.
         resource = removeSilence(mkzforge_cfg, mkv, **kwargs)
+        # Then, check to see if we've stored this in our configuration or not (we should not have, but just in case).
         if utils.hasInput(mkzforge_cfg['videos'], resource):
             log.info(f'Resource {resource} found in config. Loading from this...')
             idx = utils.getInputIndex(mkzforge_cfg['videos'], resource)
@@ -460,15 +494,7 @@ def detectState(mkzforge_cfg: dict, **kwargs) -> tuple[dict, str]:
 
 def _inputToFluidArgs(raw_input_video: str|dict) -> tuple[str, dict]:
     '''
-    OLD function:
-        Take the data structure that represents an input and convert into the argument list ffmpeg
-        expects.
-        Lead with -f for the format.
-        Tail with -i for the input file.
-        In this way, all options for that video are processed on the command line in the correct order.
-
-    NEW function:
-        Same option ordering as inputToArgList (dict branch), for ffmpeg.FFmpeg().input(..., **opts).
+    Same option ordering as inputToArgList (dict branch), for ffmpeg.FFmpeg().input(..., **opts).
 
     Used to generate an array to pass to `subprocess` to run ffmpeg. Now we use the fluid interface.
     '''

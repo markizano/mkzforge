@@ -19,8 +19,11 @@ def compressVideos(cfg: dict) -> int:
     log.info('Compressing resources to save on disk space...')
     mkzforge_cfg = utils.load()
     for resource in utils.getResources():
-        if not resource.endswith('mp4'): continue
+        # If the resource is already compressed, don't compress again.
+        if resource.endswith('mkv'): continue
+        # If we already tracked it in our configuration, don't process again.
         if utils.hasInput(mkzforge_cfg, resource): continue
+
         log.info(f'Identified {resource} to be compressed...')
         compressed = videos.mp4tomkv(resource, **cfg)
         log.info(f'Compressed video {compressed}')
@@ -112,10 +115,11 @@ def normalize(cfg: dict) -> int:
     metadata.generateMetadata(video_cfg, 'description', **cfg)
     metadata.generateMetadata(video_cfg, 'title', **cfg)
     # Set filter_complex to None to get the default hardsub filter.
-    videos.updateVideo(video_cfg, attributes=['thumbnail'], filter_complex=None)
     content = open(f'build/{utils.filename(resource)}.txt').read()
     if not os.path.exists('thumbnail.png') or ( os.path.exists('thumbnail.png') and cfg.get('overwrite', False) ):
-        genimg.generate_thumbnail(video_cfg['metadata']['title'], content)
+        orientation = videos.getVideoOrientation(resource)
+        genimg.generate_thumbnail(video_cfg['metadata']['title'], content, orientation)
+        videos.updateVideo(video_cfg, attributes=['thumbnail'], filter_complex=None)
 
     if not utils.hasInput(mkzforge_cfg['videos'], resource):
         mkzforge_cfg['videos'].append(video_cfg)

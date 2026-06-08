@@ -11,10 +11,10 @@ from google import genai
 from PIL import Image
 from subprocess import Popen
 
-from mkzforge import getLogger, const
+from mkzforge import getLogger, const, types
 log = getLogger(__name__)
 
-TEMPLATE_SVG = '''<svg width="1024" height="1024" viewBox="0 0 1024 1024" background="none" xmlns="http://www.w3.org/2000/svg">
+TEMPLATE_SVG = '''<svg width="1024" height="%{canvasHeight}s" viewBox="0 0 1024 %{canvasHeight}s" background="none" xmlns="http://www.w3.org/2000/svg">
     <style>
         .outlined {
             fill: #04547a;
@@ -34,7 +34,7 @@ TEMPLATE_SVG = '''<svg width="1024" height="1024" viewBox="0 0 1024 1024" backgr
 </svg>
 '''
 
-TEMPLATE_TEXTLINE = '        <text class="outlined" x="292" y="%(yCoord)s">%(line)s</text>'
+TEMPLATE_TEXTLINE = '        <text class="outlined" x="512" y="%(yCoord)s">%(line)s</text>'
 
 IMAGE_PROMPT = """Create an interesting thumbnail for my video.
 Here's the text content of the video:
@@ -47,19 +47,7 @@ Here's the text content of the video:
 
 Take the content and craft an interesting, engaging and simple thumbnail based on the context provided, please.
 Do NOT include the TikTok logo nor any username in the resulting image.
-Thanks!
 """
-
-CANVAS_W = 585
-CANVAS_H = 1024
-VISIBLE_H = 800                 # TikTok preview visible height
-BORDER = 18                     # border around text block (px)
-LEADING_RATIO = 0.20            # line gap as a fraction of font size
-AVG_CHAR_ASPECT = 0.65          # average glyph width ~= 0.65 * font size (tune to your font)
-
-SAFE_TOP = (CANVAS_H - VISIBLE_H) // 2  # center the 800px safe area in the 1024px canvas
-AVAILABLE_H = VISIBLE_H - 2 * BORDER    # vertical room for the text block inside the safe area
-AVAILABLE_W = CANVAS_W - 2 * BORDER
 
 GENAI_CLIENT = None
 
@@ -72,6 +60,26 @@ def getClient() -> genai.Client:
     if GENAI_CLIENT == None:
         GENAI_CLIENT = genai.Client(api_key=const.GOOGLE_API_KEY)
     return GENAI_CLIENT
+
+def _calculate_canvas(orientation: types.Orientation) -> dict:
+    '''
+    Calculate the canvas size, avaialble preview and safe coordinates.
+    '''
+    canvas_w = 1024
+    canvas_h = 1024 * aspect_ratio(orientation)
+    visible_h = 0.8 * canvas_h
+    border = 18
+    return {
+        'canvas_w': canvas_w,
+        'canvas_h': canvas_h,
+        'visible_h': visible_h,                     # Thumbnail preview visible height
+        'border': border,                           # border around text block (px)
+        'leading_ratio': 0.2,                       # line gap as a fraction of font size
+        'char_aspect': 0.65,                        # average glyph width ~= 0.65 * font size (tune to your font)
+        'safe_top': (canvas_h - visible_h) // 2,    # center the 800px safe area in the 1024px canvas
+        'available_h': visible_h - 2 * border,      # vertical room for the text block inside the safe area
+        'available_w': canvas_w - 2 * border,
+    }
 
 def _wrap_title_12(title: str) -> list[str]:
     """
@@ -93,24 +101,27 @@ def _wrap_title_12(title: str) -> list[str]:
     return lines
 
 
-def _max_font_height_fit(line_count: int) -> int:
+def _max_font_height_fit(line_count: int, orientation: types.Orientation) -> int:
     """
     Compute the max font size (px) that fits vertically in AVAILABLE_H
     given a `line_count` and LEADING_RATIO.
     """
-    denom = line_count + (line_count - 1) * LEADING_RATIO
-    return int(AVAILABLE_H // denom)
+    canvas = _calculate_canvas(orientation)
+    denom = line_count + (line_count - 1) * canvas['leading_ratio']
+    return int(canvas['available_h'] // denom)
 
-def _max_font_width_fit(longest_line_chars: int) -> int:
+def _max_font_width_fit(longest_line_chars: int, orientation: types.Orientation) -> int:
+    canvas = _calculate_canvas(orientation)
     n = max(1, longest_line_chars)
-    return int(AVAILABLE_W // (n * AVG_CHAR_ASPECT))
+    return int(canvas['available_w'] // (n * canvas['char_aspect']))
 
-def max_font_size_for_char_count_single_line(chars: int) -> int:
-    fs_v = _max_font_height_fit(1)
-    fs_w = _max_font_width_fit(chars)
-    return min(fs_v, fs_w)
+def aspect_ratio(orientation: types.Orientation) -> float:
+    '''
+    Calculate the aspect ratio given the orientation.
+    '''
+    return 9/16 if orientation == 'portrait' else 16/9
 
-def compute_thumbnail_typography(title: str):
+def compute_thumbnail_typography(title: str, orientation: types.Orientation) -> dict:
     """
     Inputs:
     - title (str): single-line title, 1..36 characters (guaranteed by caller).
@@ -118,30 +129,33 @@ def compute_thumbnail_typography(title: str):
     Outputs dict with:
     - fontSize: int, font size in px
     - lineCount: int, 1..3
+    - canvasHeight: int, either 576 or 1820
     - yCoords: Tuple[int, ...], top y of each line inside the 1024px canvas
     - lines: Tuple[str, ...], the wrapped text split into 1..3 lines
     """
+    canvas = _calculate_canvas(orientation)
     lines = _wrap_title_12(title)
     line_count = len(lines)
     longest = max(len(s) for s in lines)
 
-    fs_v = _max_font_height_fit(line_count)
-    fs_w = _max_font_width_fit(longest)
+    fs_v = _max_font_height_fit(line_count, orientation)
+    fs_w = _max_font_width_fit(longest, orientation)
     font_size = int(min(fs_v, fs_w))
 
-    leading_px = int(round(font_size * LEADING_RATIO))
+    leading_px = int(round(font_size * canvas['leading_ratio']))
     block_h = line_count * font_size + (line_count - 1) * leading_px
-    top_y = SAFE_TOP + BORDER + (AVAILABLE_H - block_h) // 2
+    top_y = canvas['safe_top'] + canvas['border'] + (canvas['available_h'] - block_h) // 2
     y_coords = tuple(int(top_y + i * (font_size + leading_px) + font_size) for i in range(line_count))
 
     return {
         "fontSize": font_size,
         "lineCount": line_count,
+        'canvasHeight': canvas['canvas_h'],
         "yCoords": y_coords,
         "lines": tuple(lines),
     }
 
-def generate_template(title: str) -> str:
+def generate_template(title: str, orientation: types.Orientation) -> str:
     '''
     Generate the template SVG and write to PNG from the tilte.
     Calculates the position, font size and placement of the title.
@@ -161,6 +175,7 @@ def generate_template(title: str) -> str:
             'lineCount': coverInfo["lineCount"],
             'yCoord': coverInfo["yCoords"][i], # Singular because it's only one coordinate.
             'line': line, # Singular because it's just the 1 line.
+            'canvasWidth': round(1024 * aspect_ratio(orientation))
         }
         lines.append(TEMPLATE_TEXTLINE % cover)
     svgVars['lines'] = EOL.join(lines)
@@ -181,11 +196,11 @@ def generate_template(title: str) -> str:
     log.info(f'Converted SVG written to {template} as PNG')
     return template
 
-def generate_thumbnail(title: str, content: str) -> str:
+def generate_thumbnail(title: str, content: str, orientation: types.Orientation) -> str:
     '''
     Take the generated thumbnail template and produce the finished thumbnail.
     '''
-    imgpath = generate_template(title)
+    imgpath = generate_template(title, orientation)
     log.info('Editing image...')
     src_img = Image.open(imgpath).convert("RGBA")
     log.info('Image loaded.')

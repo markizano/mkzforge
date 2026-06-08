@@ -1,3 +1,4 @@
+from typing import Literal
 from enum import StrEnum
 
 class Devices(StrEnum):
@@ -26,3 +27,4 @@ class WhisperTask(StrEnum):
     TRANSCRIBE = 'transcribe'
     TRANSLATE = 'translate'
 
+Orientation = Literal['landscape', 'portrait']
