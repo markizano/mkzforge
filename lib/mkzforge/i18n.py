@@ -54,7 +54,7 @@ def write_srt(subtitles: list[dict], output_path: str) -> None:
     Write subtitle entries back to an SRT file.
     '''
     with open(output_path, 'w', encoding='utf-8') as f:
-        for i, sub in enumerate(subtitles):
+        for sub in subtitles:
             f.write(f"{sub['index']}\n")
             f.write(f"{sub['start']} --> {sub['end']}\n")
             f.write(f"{sub['text']}\n\n")

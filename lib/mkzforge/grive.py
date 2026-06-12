@@ -188,7 +188,9 @@ def list_folder(cfg: dict) -> list:
         _save_token(token_data)
         log.info(f'Resolved folder ID: {folder_id}')
 
-    results = service.files().list(
+    # `build()` returns a dynamically-generated Resource; its methods are created at
+    # runtime from the API discovery doc, so static analyzers can't see `.files()`.
+    results = service.files().list(  # pylint: disable=no-member
         q=f"'{folder_id}' in parents and mimeType contains 'video/' and trashed=false",
         fields='files(id, name, size, mimeType, modifiedTime)',
         pageSize=100,
@@ -234,7 +236,7 @@ def download_file(file_id: str, destination: str) -> str:
         _save_token(token_data)
 
     service = build('drive', 'v3', credentials=creds)
-    request = service.files().get_media(fileId=file_id)
+    request = service.files().get_media(fileId=file_id)  # pylint: disable=no-member
 
     dest_dir = os.path.dirname(destination)
     if dest_dir:

@@ -12,12 +12,12 @@ Usage:
     notifier.send('ERROR', 'Processing Failed', 'Error: File not found')
 """
 
-import boto3
-import kizano
 from typing import Dict, Optional, Self
 
-log = kizano.getLogger(__name__)
+import boto3
+import kizano
 
+log = kizano.getLogger(__name__)
 
 class Notifier:
     """

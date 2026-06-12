@@ -5,11 +5,11 @@ This module will generate a thumbnail for a video based on the content of the vi
 '''
 
 import io
-import textwrap
+from subprocess import Popen
 
+import textwrap
 from google import genai
 from PIL import Image
-from subprocess import Popen
 
 from mkzforge import getLogger, const, types
 log = getLogger(__name__)
@@ -163,7 +163,7 @@ def generate_template(title: str, orientation: types.Orientation) -> str:
     Return the build artifact to be converted into the live thumbnail.
     '''
     EOL = '\n'
-    coverInfo = compute_thumbnail_typography(title)
+    coverInfo = compute_thumbnail_typography(title, orientation)
     log.info(f'Generating SVG->PNG from "{EOL.join(coverInfo["lines"])}"')
     lines = []
     svgVars = {

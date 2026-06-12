@@ -91,8 +91,9 @@ def genImage(cfg: dict) -> int:
             log.info('Not overwriting thumbnail.png. SKIP')
             continue
         log.info('Generating thumbnail.png...')
-        content = open(f'build/{mkzforge_cfg["name"]}.txt')
-        genimg.generate_thumbnail(video_cfg['metadata']['title'], content)
+        content = open(f'build/{utils.name()}.txt').read()
+        orientation = videos.getVideoOrientation(video_cfg['input'][0]['i'])
+        genimg.generate_thumbnail(video_cfg['metadata']['title'], content, orientation)
     log.info('Done generating thumbnail image(s)!')
     return 0
 

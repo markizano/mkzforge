@@ -10,16 +10,20 @@ It includes:
 '''
 
 import os
+import re
 import json
 import multiprocessing
-import cherrypy
 from typing import Dict, List, Union
+
+import cherrypy
 from cherrypy._cpreqbody import Part
 
 from mkzforge import getLogger, notify, utils, videos, subtitles, metadata, genimg, grive
 
 log = getLogger(__name__)
 DEBUG = os.getenv('DEBUG', False)
+
+PROJECT_NAME_CHECK = re.compile(r'^[A-Za-z0-9_-]*$', re.IGNORECASE)
 
 class PageHandlers:
     '''
@@ -247,9 +251,11 @@ class ApiHandlers:
                 file_ids = json.loads(grive_files)
                 file_names = json.loads(grive_names) if grive_names else []
                 if file_ids:
-                    if not project_cfg.get('name'):
+                    if not 'name' in project_cfg or not project_cfg.get('name'):
                         raise cherrypy.HTTPError(400, 'project_name is required')
-                    videos.newProject(resource=project_cfg['name'], **self.config)
+                    if not PROJECT_NAME_CHECK.match(project_cfg['name']):
+                        raise cherrypy.HTTPError(400, 'project_name must be valid (use numbers, letters and _ and -, no spaces; basically be POSIX compliant)')
+                    videos.newProject(resource=project_cfg['name']) # This will `os.chdir()`.
                     for file_id, file_name in zip(file_ids, file_names):
                         destination = os.path.join(
                             self.workspace, project_cfg['name'], 'resources', file_name
@@ -284,7 +290,7 @@ class ApiHandlers:
             if not video_inputs:
                 raise cherrypy.HTTPError(400, 'At least one video file is required')
 
-            videos.newProject(resource=project_cfg['name'], **self.config)
+            videos.newProject(resource=project_cfg['name'])
             log.info(f'Got JSON project config: {project_cfg}')
             project_cfg = json.loads(project_cfg)
 
@@ -307,12 +313,12 @@ class ApiHandlers:
 
                 if DEBUG:
                     # Stay attached in debug mode because I may do some interactive testing.
-                    process_video_pipeline(self.config, project_cfg['name'], project_cfg)
+                    process_video_pipeline(self.config, project_cfg)
                 else:
                     # Start background processing
                     process = multiprocessing.Process(
                         target=process_video_pipeline,
-                        args=(self.config, project_cfg['name'], project_cfg),
+                        args=(self.config, project_cfg),
                         daemon=True
                     )
                     process.start()
@@ -347,7 +353,6 @@ def process_video_pipeline(cfg: dict, project_config: dict):
         # The challenge is the circular import if I pull the CLI function in here.
         # It's already simplified to just these interfaces, so this is OK, IMHO.
         mkzforge_cfg = utils.load()
-        cfg['name'] = os.path.basename(os.getcwd())
         video_cfg, resource = videos.detectState(mkzforge_cfg, **cfg)
         subtitles.genSubtitles(video_cfg, resource, **cfg)
         # Inject title and description into the mix before attempting to generate them.
@@ -360,7 +365,9 @@ def process_video_pipeline(cfg: dict, project_config: dict):
         videos.updateVideo(video_cfg, attributes=['thumbnail'], filter_complex=None)
         content = open(f'build/{utils.filename(resource)}.txt').read()
         if not os.path.exists('thumbnail.png') or ( os.path.exists('thumbnail.png') and cfg.get('overwrite', False) ):
-            genimg.generate_thumbnail(video_cfg['metadata']['title'], content)
+            orientation = videos.getVideoOrientation(resource)
+            genimg.generate_thumbnail(video_cfg['metadata']['title'], content, orientation)
+            videos.updateVideo(video_cfg, attributes=['thumbnail'], filter_complex=None)
 
         if not utils.hasInput(mkzforge_cfg['videos'], resource):
             mkzforge_cfg['videos'].append(video_cfg)

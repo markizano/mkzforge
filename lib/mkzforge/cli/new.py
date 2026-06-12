@@ -24,7 +24,5 @@ def gennew(cfg: dict) -> int:
     else:
         resource = os.getcwd()
     log.info(f'New project to create in {resource}')
-    videos.newProject(resource)
-    return 0
-
+    return videos.newProject(resource)
 

@@ -2,8 +2,8 @@
 CLI entrypoint module for the web service.
 '''
 import os
-import cherrypy
 import signal
+import cherrypy
 
 from importlib import resources
 from mkzforge import getLogger, webserv

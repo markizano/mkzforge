@@ -421,11 +421,7 @@ class Cli(object):
         return action(self.config)
 
 __all__ = [
-    'base',
     'new',
-    'compress',
-    'genimage',
-    'metadata',
     'normalize',
     'build',
     'publish',

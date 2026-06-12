@@ -5,13 +5,13 @@ Some functions take a video path to inspect and output a filter complex to execu
 This is where most of the functionality lives. Small bite-sized operations in each function with a
 simple interface. Allows for modularity and very common re-use of functionality.
 '''
-import os
-import sys
-import re
+import os, sys, re
 import time
+from copy import deepcopy as copy
+
 import ffmpeg
 from ffmpeg.errors import FFmpegError
-from copy import deepcopy as copy
+
 from mkzforge import getLogger, utils, types
 log = getLogger(__name__)
 
@@ -55,11 +55,13 @@ def newVideo(resource: str|list[dict]) -> dict:
         vidinput = [
             { 'i': resource },
         ]
+        output = f'build/{utils.filename(resource)}.mp4'
     else:
         vidinput = resource
+        output = f'build/{utils.name()}.mp4'
     return {
         'input': vidinput,
-        'output': f'build/{utils.filename(resource)}.mp4',
+        'output': output,
         'metadata': {},
         'attributes': [],
         'movflags': ['+faststart'],
@@ -141,7 +143,7 @@ def updateVideo(video_cfg: dict, **kwargs) -> dict:
             video_cfg['filter_complex'] = [
                 f"[0:v]{video_filter_str}[video]",
                 # f"[0:a]volume=1.5,afftdn=nr=10:nf=-20:tn=1,equalizer=f=623:w=3.5:t=h:g=-15:n=1,asetpts=NB_CONSUMED_SAMPLES/SR/TB[audio]"
-                f"[0:a]volume=1.5,asetpts=PTS-STARTPTS[audio]"
+                "[0:a]volume=1.5,asetpts=PTS-STARTPTS[audio]"
             ]
 
     log.info(f'New Video config: {video_cfg}')
@@ -471,7 +473,7 @@ def detectState(mkzforge_cfg: dict, **kwargs) -> tuple[dict, str]:
                         resource = video_cfg['input'][0]['i']
                         log.info(f'Videos have been concat. Working with \x1b[1m{resource}\x1b[0m')
                     else:
-                        log.info(f'Videos have NOT been concat. Combining to produce the artifact.')
+                        log.info('Videos have NOT been concat. Combining to produce the artifact.')
                         resource = preProcessResources(mkzforge_cfg, **kwargs)
                         video_cfg = newVideo(resource)
             else:
@@ -528,7 +530,7 @@ def compileVideo(video_opts: dict, **kwargs) -> int:
         vidnow = time.time()
         output = video_opts["output"]
         if output is None:
-            log.warning(f'Skipping vid because output is set to None.')
+            log.warning('Skipping vid because output is set to None.')
             return 1
         attributes = video_opts.get('attributes', [])
         log.info(f'Processing video: \x1b[1m{output}\x1b[0m')

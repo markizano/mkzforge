@@ -161,7 +161,7 @@ def genSubtitles(
                 return video_cfg
 
             log.info(f"Whisper completed in {round(then-now, 4)} seconds!")
-            log.info(f'Now removing excess VTT, JSON, and TSV files...')
+            log.info('Now removing excess VTT, JSON, and TSV files...')
             for suffix in ['json', 'vtt', 'tsv']:
                 extra = os.path.join('build', f'{utils.filename(video_path)}.{suffix}')
                 if os.path.exists(extra):
