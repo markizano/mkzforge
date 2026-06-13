@@ -2,6 +2,7 @@
 Ancilary utility functions to help processing.
 '''
 import os
+import re
 import time
 import subprocess
 import fcntl
@@ -14,6 +15,8 @@ from mkzforge import getLogger, notify
 log = getLogger(__name__)
 
 _gpu_vram_mb = None
+
+PROJECT_NAME_CHECK = re.compile(r'^[A-Za-z0-9_-]*$', re.IGNORECASE)
 
 def language(cfg: dict, video_cfg: dict) -> str:
     '''
@@ -36,6 +39,32 @@ def name() -> str:
     Detect the name of this instance.
     '''
     return os.path.basename(os.getcwd())
+
+def safeProjectName(name: str) -> str:
+    '''
+    Convert any adverse or incompatible name for a project into a safe POSIX-compatible directory
+    name.
+    '''
+    if PROJECT_NAME_CHECK.match(name):
+        return name
+    # Replace path traversal characters into underscores.
+    safe_name = re.sub(r'[/. #\\]', '_', name)
+    # Replace non-ASCII characters into dash.
+    safe_name = re.sub(r'[^\x01-\x7F]', '-', safe_name)
+    return os.path.basename(safe_name.lower())
+
+def safe_path(base: str, *parts: str) -> str:
+    '''
+    Safely join `parts` onto `base`, guaranteeing the resolved path stays within `base`.
+    Protects against path traversal (`..`) and absolute-path injection sourced from
+    untrusted values (e.g. a malicious `output` in a project's mkzforge.yml).
+    Raises ValueError if the resolved path escapes `base`.
+    '''
+    base_real = os.path.realpath(base)
+    target = os.path.realpath(os.path.join(base_real, *parts))
+    if target != base_real and not target.startswith(base_real + os.sep):
+        raise ValueError(f'Unsafe path escapes base directory: {target!r} not within {base_real!r}')
+    return target
 
 def hasInput(videos: list[dict], artifact: str) -> bool:
     '''
@@ -268,3 +297,50 @@ def video_processing_lock(operation: str, lockfile_timeout: int = 3600):
                 lock_file.close()
             except Exception as e:
                 log.warning(f'Error closing lock file: {e}')
+
+@contextmanager
+def project_lock(project_path: str):
+    '''
+    Non-blocking exclusive lock scoped to a single project directory.
+
+    Unlike `video_processing_lock` (which serializes GPU/build work process-wide and waits),
+    this guards concurrent operations against the *same* project directory. If another
+    operation already holds the lock for this project, we reject immediately rather than
+    queueing, so a second request against an in-flight project fails fast.
+
+    Usage:
+        with project_lock(project_path):
+            # operate on the project directory
+
+    Raises RuntimeError if the project is already being operated on.
+    '''
+    lockfile = os.path.join(project_path, '.mkzforge.project.lock')
+    lock_file = None
+    lock_acquired = False
+    try:
+        os.makedirs(project_path, exist_ok=True)
+        lock_file = open(lockfile, 'w')
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_acquired = True
+        except (IOError, OSError):
+            raise RuntimeError(
+                f'Project is already being processed: {os.path.basename(project_path)}. '
+                f'Please wait for the current operation to finish.'
+            )
+        lock_file.write(str(os.getpid()))
+        lock_file.flush()
+        log.info(f'Acquired project lock: {lockfile} (PID: {os.getpid()})')
+        yield
+    finally:
+        if lock_file:
+            if lock_acquired:
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                    log.info(f'Released project lock: {lockfile}')
+                except Exception as e:
+                    log.warning(f'Error releasing project lock: {e}')
+            try:
+                lock_file.close()
+            except Exception as e:
+                log.warning(f'Error closing project lock file: {e}')

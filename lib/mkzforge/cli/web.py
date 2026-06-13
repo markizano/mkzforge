@@ -10,11 +10,35 @@ from mkzforge import getLogger, webserv
 
 log = getLogger(__name__)
 
+# Config directives that MUST be present before the server is allowed to bind to a socket.
+# `http_host` is required so OAuth redirect URIs are derived from trusted config rather than
+# the client-supplied Host header (prevents Host-header injection / redirect manipulation).
+REQUIRED_CONFIGS = [
+    'http_host',
+]
+
+def validateRequiredConfigs(cfg: dict) -> None:
+    '''
+    Assert every directive in REQUIRED_CONFIGS is present and non-empty *before* we bind the
+    socket. Fail fast with a clear error rather than discovering missing config at request time.
+    Raises RuntimeError listing any missing directives.
+    '''
+    missing = [key for key in REQUIRED_CONFIGS if not cfg.get(key)]
+    if missing:
+        raise RuntimeError(
+            'Refusing to start web server; missing required config directive(s): '
+            f'{", ".join(missing)}. Set these in /etc/mkzforge/config.yml, '
+            '~/.config/mkzforge/config.yml, or ./mkzforge.yml before serving.'
+        )
+
 def serveTheWeb(cfg: dict):
     '''
     Main entry point for 'mkzforge serve' command.
     Starts the CherryPy web server.
     '''
+    # Validate required directives up-front, before binding to any socket.
+    validateRequiredConfigs(cfg)
+
     # Get configuration
     workspace = os.path.abspath(cfg.get('workspace', os.getcwd()))
     http_port = cfg.get('http_port', int(os.getenv('HTTP_PORT', '9091')))

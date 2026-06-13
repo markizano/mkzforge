@@ -10,7 +10,6 @@ It includes:
 '''
 
 import os
-import re
 import json
 import multiprocessing
 from typing import Dict, List, Union
@@ -18,12 +17,16 @@ from typing import Dict, List, Union
 import cherrypy
 from cherrypy._cpreqbody import Part
 
-from mkzforge import getLogger, notify, utils, videos, subtitles, metadata, genimg, grive
+from mkzforge import getLogger, const, notify, utils, videos, subtitles, metadata, genimg, grive
 
 log = getLogger(__name__)
-DEBUG = os.getenv('DEBUG', False)
 
-PROJECT_NAME_CHECK = re.compile(r'^[A-Za-z0-9_-]*$', re.IGNORECASE)
+def _client_error(e: Exception) -> str:
+    '''
+    Return the raw exception text only when running in DEBUG, otherwise a generic message.
+    Prevents leaking internal paths/state to unauthenticated clients in production.
+    '''
+    return str(e) if const.DEBUG else 'Internal server error'
 
 class PageHandlers:
     '''
@@ -31,6 +34,7 @@ class PageHandlers:
     '''
 
     def __init__(self, config: dict):
+        assert 'http_host' in config, 'Config key `http_host` required in config.'
         self.config = config
         self.workspace = config.get('workspace', os.getcwd())
         self.webroot = config.get('webroot', os.path.join(os.getcwd(), 'web'))
@@ -71,14 +75,13 @@ class PageHandlers:
         '''
         if not kwargs.get('code'):
             raise cherrypy.HTTPError(400, 'Missing authorization code')
-        http_host = self.config.get('http_host', f"http://{cherrypy.request.headers.get('Host', 'localhost')}")
+        http_host = self.config['http_host']
         redirect_uri = f'{http_host}/oauth2callback'
         # Reconstruct the full authorization response URL that Google redirected to.
         qs = cherrypy.request.query_string
         authorization_response = f'{redirect_uri}?{qs}'
         grive.handle_oauth_callback(self.config, authorization_response, redirect_uri)
         raise cherrypy.HTTPRedirect('/')
-
 
 class GriveHandlers:
     '''
@@ -109,19 +112,19 @@ class GriveHandlers:
             return {'files': files}
         except Exception as e:
             log.error(f'Failed to list Drive folder: {e}', exc_info=True)
-            raise cherrypy.HTTPError(500, str(e))
+            raise cherrypy.HTTPError(500, _client_error(e))
 
     @cherrypy.expose
     @cherrypy.tools.json_out()
     def auth(self):
         '''GET /api/grive/auth — returns {"auth_url": "..."}'''
         log.info('GET /api/grive/auth')
-        http_host = self.config.get('http_host',
-            f"http://{cherrypy.request.headers.get('Host', 'localhost')}")
-        redirect_uri = f'{http_host}/oauth2callback'
+        # Never trust the client-supplied Host header for building the redirect URI.
+        # http_host is a validated, required config directive (see
+        # mkzforge.cli.web.REQUIRED_CONFIGS).
+        redirect_uri = f"{self.config['http_host']}/oauth2callback"
         auth_url = grive.get_auth_url(self.config, redirect_uri)
         return {'auth_url': auth_url}
-
 
 class ApiHandlers:
     '''
@@ -161,7 +164,7 @@ class ApiHandlers:
 
         except Exception as e:
             log.error(f'Failed to list projects: {e}')
-            raise cherrypy.HTTPError(500, str(e))
+            raise cherrypy.HTTPError(500, _client_error(e))
 
     @cherrypy.expose
     @cherrypy.tools.json_out()
@@ -175,7 +178,8 @@ class ApiHandlers:
             raise cherrypy.HTTPError(405, 'Method not allowed')
 
         try:
-            project_path = os.path.join(self.workspace, project_name)
+            project_name = utils.safeProjectName(project_name)
+            project_path = utils.safe_path(self.workspace, project_name)
             if not os.path.exists(project_path):
                 raise cherrypy.HTTPError(404, f'Project {project_name} not found')
 
@@ -188,9 +192,11 @@ class ApiHandlers:
                 'config': project_config,
             }
 
+        except cherrypy.HTTPError:
+            raise
         except Exception as e:
             log.error(f'Failed to get project details: {e}')
-            raise cherrypy.HTTPError(500, str(e))
+            raise cherrypy.HTTPError(500, _client_error(e))
 
     @cherrypy.expose
     def resource(self, project_name: str, resource: str):
@@ -203,7 +209,10 @@ class ApiHandlers:
             raise cherrypy.HTTPError(405, 'Method not allowed')
 
         try:
-            project_path = os.path.join(self.workspace, project_name)
+            if resource not in ('output', 'thumbnail'):
+                raise cherrypy.HTTPError(404, f'Unknown resource: {resource}')
+            project_name = utils.safeProjectName(project_name)
+            project_path = utils.safe_path(self.workspace, project_name)
             if not os.path.exists(project_path):
                 raise cherrypy.HTTPError(404, f'Project {project_name} not found')
 
@@ -212,11 +221,13 @@ class ApiHandlers:
             if os.path.exists(os.path.join(project_path, 'mkzforge.yml')):
                 project_config = utils.load(project_path)
             if resource == 'output':
-                output_filename = os.path.join(self.workspace, project_name, project_config['videos'][-1]['output'])
+                # Confine the config-supplied output path within the project directory so a
+                # malicious/absolute `output` in mkzforge.yml cannot read arbitrary files.
+                output_filename = utils.safe_path(project_path, project_config['videos'][-1]['output'])
                 attachment_filename = os.path.basename(output_filename)
                 cherrypy.response.headers['Content-Type'] = 'video/mp4' if attachment_filename.endswith('mp4') else 'video/x-matroska'
-            if resource == 'thumbnail':
-                output_filename = os.path.join(self.workspace, project_name, 'thumbnail.png')
+            else:  # thumbnail
+                output_filename = utils.safe_path(project_path, 'thumbnail.png')
                 attachment_filename = f'{project_name}.png'
                 cherrypy.response.headers['Content-Type'] = 'image/png'
             if not os.path.exists(output_filename):
@@ -224,9 +235,11 @@ class ApiHandlers:
             cherrypy.response.headers['Content-Disposition'] = f'attachment; filename="{attachment_filename}"'
             return open(output_filename, 'rb').read()
 
+        except cherrypy.HTTPError:
+            raise
         except Exception as e:
             log.error(f'Failed to get project details: {e}')
-            raise cherrypy.HTTPError(500, str(e))
+            raise cherrypy.HTTPError(500, _client_error(e))
 
     @cherrypy.expose
     @cherrypy.tools.json_out()
@@ -243,6 +256,10 @@ class ApiHandlers:
         log.info('Receiving upload.')
         # mkzforge.cli.new.gennew will cd into the project directory. On each request, we need to revert that.
         os.chdir(self.workspace)
+        project_name = utils.safeProjectName(project_cfg['name'])
+        # Carry the sanitized name forward so the background pipeline (which builds
+        # its working path from project_config['name']) cannot be path-traversed.
+        project_cfg['name'] = project_name
 
         try:
             project_cfg = json.loads(project_config)
@@ -251,17 +268,15 @@ class ApiHandlers:
                 file_ids = json.loads(grive_files)
                 file_names = json.loads(grive_names) if grive_names else []
                 if file_ids:
-                    if not 'name' in project_cfg or not project_cfg.get('name'):
+                    if not 'name' in project_cfg or not project_cfg['name']:
                         raise cherrypy.HTTPError(400, 'project_name is required')
-                    if not PROJECT_NAME_CHECK.match(project_cfg['name']):
-                        raise cherrypy.HTTPError(400, 'project_name must be valid (use numbers, letters and _ and -, no spaces; basically be POSIX compliant)')
-                    videos.newProject(resource=project_cfg['name']) # This will `os.chdir()`.
+                    videos.newProject(resource=project_name) # This will `os.chdir()`.
                     for file_id, file_name in zip(file_ids, file_names):
-                        destination = os.path.join(
-                            self.workspace, project_cfg['name'], 'resources', file_name
-                        )
+                        # Untrusted Drive filename: strip any path components to prevent traversal.
+                        safe_file_name = os.path.basename(file_name)
+                        destination = utils.safe_path(self.workspace, project_name, 'resources', safe_file_name)
                         grive.download_file(file_id, destination)
-                    if DEBUG:
+                    if const.DEBUG:
                         process_video_pipeline(self.config, project_cfg)
                     else:
                         proc = multiprocessing.Process(
@@ -274,7 +289,7 @@ class ApiHandlers:
                     return {
                         'status': 'success',
                         'message': 'Drive files queued. Processing started in background.',
-                        'project': project_cfg['name']
+                        'project': project_name
                     }
 
             if video_inputs is None:
@@ -290,17 +305,17 @@ class ApiHandlers:
             if not video_inputs:
                 raise cherrypy.HTTPError(400, 'At least one video file is required')
 
-            videos.newProject(resource=project_cfg['name'])
+            videos.newProject(resource=project_name)
             log.info(f'Got JSON project config: {project_cfg}')
-            project_cfg = json.loads(project_cfg)
 
             for i, video in enumerate(video_list):
                 log.info(f'Received video {video.filename} uploading...')
-                if project_cfg['videos'] and project_cfg['videos'][0]['input']:
+                if project_cfg.get('videos') and project_cfg['videos'][0]['input']:
                     video_filename: str = os.path.basename(project_cfg['videos'][0]['input'][i]['i'])
                 else:
                     video_filename: str = os.path.basename(video.filename)
-                video_path = os.path.join(self.workspace, project_cfg['name'], 'resources', video_filename)
+                # Confine within the project's resources dir (defence in depth; name already basename'd).
+                video_path = utils.safe_path(self.workspace, project_name, 'resources', video_filename)
                 # Chunk the video because it could be many GB in size. We don't want that in-memory.
                 with open(video_path, 'wb') as fd:
                     while True:
@@ -311,7 +326,7 @@ class ApiHandlers:
                         fd.flush()
                 log.info(f'Saved uploaded video: {video_path} ({os.path.getsize(video_path)} bytes).')
 
-                if DEBUG:
+                if const.DEBUG:
                     # Stay attached in debug mode because I may do some interactive testing.
                     process_video_pipeline(self.config, project_cfg)
                 else:
@@ -328,13 +343,13 @@ class ApiHandlers:
             return {
                 'status': 'success',
                 'message': 'Video upload successful. Processing started in background.',
-                'project': project_cfg['name']
+                'project': project_name
             }
         except cherrypy.HTTPError:
             raise
         except Exception as e:
             log.error(f'Failed to process upload: {e}', exc_info=True)
-            raise cherrypy.HTTPError(500, str(e))
+            raise cherrypy.HTTPError(500, _client_error(e))
 
 def process_video_pipeline(cfg: dict, project_config: dict):
     '''
@@ -343,10 +358,30 @@ def process_video_pipeline(cfg: dict, project_config: dict):
     '''
 
     log.info(f'Starting video pipeline for project: {project_config["name"]}')
-    project_path = os.path.join(cfg['workspace'], project_config["name"])
-    os.chdir(project_path)
-    log.info(f'Process config: {project_config}')
+    # Defence in depth: even though the request handler sanitizes, never build a path from a
+    # raw caller-supplied name here.
+    project_name = utils.safeProjectName(project_config["name"])
+    project_path = utils.safe_path(cfg['workspace'], project_name)
 
+    try:
+        # Reject concurrent operations against the same project rather than racing on its files.
+        with utils.project_lock(project_path):
+            os.chdir(project_path)
+            log.info(f'Process config: {project_config}')
+            _run_pipeline(cfg, project_config)
+    except RuntimeError as e:
+        log.error(f'Could not start pipeline for {project_name}: {e}')
+        if not const.DEBUG:
+            notify.send_notification(
+                'ERROR',
+                f'mkzforge: {project_name} busy',
+                str(e)
+            )
+
+def _run_pipeline(cfg: dict, project_config: dict):
+    '''
+    Inner pipeline body, executed while holding the project lock.
+    '''
     try:
         log.info('Normalizing resources from existing video list.')
         # I'm aware this looks a lot like `mkzforge.cli.normalize:normalize`.
@@ -382,7 +417,7 @@ def process_video_pipeline(cfg: dict, project_config: dict):
         videos.compileVideo(video_cfg, **cfg)
 
         # Send success notification
-        if not DEBUG:
+        if not const.DEBUG:
             notify.send_notification(
                 'INFO',
                 f'mkzforge: {project_config["name"]} complete',
@@ -395,7 +430,7 @@ def process_video_pipeline(cfg: dict, project_config: dict):
         log.error(f'Video pipeline failed for {project_config["name"]}: {e}', exc_info=True)
 
         # Send error notification
-        if not DEBUG:
+        if not const.DEBUG:
             notify.send_notification(
                 'ERROR',
                 f'mkzforge: {project_config["name"]} failed',

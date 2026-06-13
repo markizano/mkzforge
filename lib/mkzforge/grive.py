@@ -118,9 +118,13 @@ def handle_oauth_callback(cfg: dict, authorization_response: str, redirect_uri: 
     it Google returns (invalid_grant) Missing code verifier.
     '''
     log.info(f'Exchanging OAuth2 authorization response for credentials, redirect_uri={redirect_uri}')
-    # oauthlib requires HTTPS by default; allow HTTP for private LAN deployments.
+    # HTTPS is required for the OAuth2 exchange. Insecure HTTP transport is intentionally
+    # NOT enabled: deployments must terminate TLS (e.g. https://mkzforge.asthralios.net/).
     if redirect_uri.startswith('http://'):
-        os.environ.setdefault('OAUTHLIB_INSECURE_TRANSPORT', '1')
+        raise RuntimeError(
+            'Refusing to perform OAuth2 exchange over insecure HTTP. '
+            f'redirect_uri must use HTTPS, got: {redirect_uri}'
+        )
     client_config = {
         'web': {
             'client_id': cfg.get('google', {}).get('client_id', ''),

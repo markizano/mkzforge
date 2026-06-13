@@ -4,7 +4,8 @@ Constants that can be imported thru the project for a central place to soft conf
 
 import os
 
-# Supported Languages
+DEBUG = os.getenv('DEBUG', False)
+
 LANGS = ["auto","af","am","ar","as","az","ba","be","bg","bn","bo","br","bs","ca",
 "cs","cy","da","de","el","en","es","et","eu","fa","fi","fo","fr","gl","gu","ha",
 "haw","he","hi","hr","ht","hu","hy","id","is","it","ja","jw","ka","kk","km","kn",

@@ -42,7 +42,9 @@ $(document).ready(function() {
         $('#gdrive-content').html('<p class="info">No video files found in the configured Drive folder.</p>');
         return;
       }
-      let html = '<div id="gdrive-file-list">';
+      // Build the list with DOM APIs so untrusted Drive file names/ids cannot inject markup (XSS).
+      const fileList = document.createElement('div');
+      fileList.id = 'gdrive-file-list';
       data.files.forEach(function(f) {
         const sizeMB = f.size ? (parseInt(f.size, 10) / (1024 * 1024)).toFixed(1) + ' MB' : 'unknown size';
         // Format modified time in ISO8601 format in browser's timezone
@@ -62,13 +64,28 @@ $(document).ready(function() {
           const offsetSign = offset >= 0 ? '+' : '-';
           modifiedTime = `${year}-${month}-${day}T${hours}:${minutes}:${seconds}${offsetSign}${offsetHours}:${offsetMinutes}`;
         }
-        html += `<div class="gdrive-file-item">
-          <input type="checkbox" class="gdrive-check" data-id="${f.id}" data-name="${f.name}">
-          <span>${f.name} <small>(${sizeMB}, ${modifiedTime})</small></span>
-        </div>`;
+
+        const item = document.createElement('div');
+        item.className = 'gdrive-file-item';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'gdrive-check';
+        // Use the data API: values are stored as data, never parsed as HTML.
+        checkbox.dataset.id = f.id;
+        checkbox.dataset.name = f.name;
+
+        const label = document.createElement('span');
+        label.textContent = f.name + ' ';
+        const meta = document.createElement('small');
+        meta.textContent = `(${sizeMB}, ${modifiedTime})`;
+        label.appendChild(meta);
+
+        item.appendChild(checkbox);
+        item.appendChild(label);
+        fileList.appendChild(item);
       });
-      html += '</div>';
-      $('#gdrive-content').html(html);
+      $('#gdrive-content').empty().append(fileList);
     }).fail(function(xhr) {
       if (xhr.status === 401) {
         $('#gdrive-content').html(

@@ -7,6 +7,7 @@ This module will generate a thumbnail for a video based on the content of the vi
 import io
 from subprocess import Popen
 
+import html
 import textwrap
 from google import genai
 from PIL import Image
@@ -174,7 +175,7 @@ def generate_template(title: str, orientation: types.Orientation) -> str:
             'fontSize': coverInfo["fontSize"],
             'lineCount': coverInfo["lineCount"],
             'yCoord': coverInfo["yCoords"][i], # Singular because it's only one coordinate.
-            'line': line, # Singular because it's just the 1 line.
+            'line': html.escape(line), # Singular because it's just the 1 line.
             'canvasWidth': round(1024 * aspect_ratio(orientation))
         }
         lines.append(TEMPLATE_TEXTLINE % cover)
