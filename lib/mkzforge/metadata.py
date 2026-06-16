@@ -74,7 +74,11 @@ def generateMetadata(video_cfg: dict, md_type: Literal['title', 'description'], 
             HumanMessage(content=content)
         ]
         response = getClient().invoke(messages)
-        value = str(response.content).strip()
+        # Filter LLM output at the boundary so the value persisted to mkzforge.yml is trusted.
+        if md_type == 'title':
+            value = utils.sanitizeText(response.content, utils.MAX_TITLE_LENGTH)
+        else:
+            value = utils.sanitizeText(response.content, utils.MAX_DESCRIPTION_LENGTH, allow_newlines=True)
         if md_type == 'title' and  len(value.split()) > 5:
             log.warning(f'TITLE longer than 5 words, re-generating: {value}')
             value = generateMetadata(video_cfg, 'title', **kwargs)

@@ -179,7 +179,7 @@ class ApiHandlers:
 
         try:
             project_name = utils.safeProjectName(project_name)
-            project_path = utils.safe_path(self.workspace, project_name)
+            project_path = utils.safePath(self.workspace, project_name)
             if not os.path.exists(project_path):
                 raise cherrypy.HTTPError(404, f'Project {project_name} not found')
 
@@ -212,7 +212,7 @@ class ApiHandlers:
             if resource not in ('output', 'thumbnail'):
                 raise cherrypy.HTTPError(404, f'Unknown resource: {resource}')
             project_name = utils.safeProjectName(project_name)
-            project_path = utils.safe_path(self.workspace, project_name)
+            project_path = utils.safePath(self.workspace, project_name)
             if not os.path.exists(project_path):
                 raise cherrypy.HTTPError(404, f'Project {project_name} not found')
 
@@ -223,11 +223,11 @@ class ApiHandlers:
             if resource == 'output':
                 # Confine the config-supplied output path within the project directory so a
                 # malicious/absolute `output` in mkzforge.yml cannot read arbitrary files.
-                output_filename = utils.safe_path(project_path, project_config['videos'][-1]['output'])
+                output_filename = utils.safePath(project_path, project_config['videos'][-1]['output'])
                 attachment_filename = os.path.basename(output_filename)
                 cherrypy.response.headers['Content-Type'] = 'video/mp4' if attachment_filename.endswith('mp4') else 'video/x-matroska'
             else:  # thumbnail
-                output_filename = utils.safe_path(project_path, 'thumbnail.png')
+                output_filename = utils.safePath(project_path, 'thumbnail.png')
                 attachment_filename = f'{project_name}.png'
                 cherrypy.response.headers['Content-Type'] = 'image/png'
             if not os.path.exists(output_filename):
@@ -263,6 +263,13 @@ class ApiHandlers:
 
         try:
             project_cfg = json.loads(project_config)
+            # Filter free-text inputs at the boundary so mkzforge.yml stays trusted downstream.
+            if project_cfg.get('title'):
+                project_cfg['title'] = utils.sanitizeText(project_cfg['title'], utils.MAX_TITLE_LENGTH)
+            if project_cfg.get('description'):
+                project_cfg['description'] = utils.sanitizeText(
+                    project_cfg['description'], utils.MAX_DESCRIPTION_LENGTH, allow_newlines=True
+                )
             # Google Drive path: download files then hand off to pipeline
             if grive_files:
                 file_ids = json.loads(grive_files)
@@ -274,7 +281,7 @@ class ApiHandlers:
                     for file_id, file_name in zip(file_ids, file_names):
                         # Untrusted Drive filename: strip any path components to prevent traversal.
                         safe_file_name = os.path.basename(file_name)
-                        destination = utils.safe_path(self.workspace, project_name, 'resources', safe_file_name)
+                        destination = utils.safePath(self.workspace, project_name, 'resources', safe_file_name)
                         grive.download_file(file_id, destination)
                     if const.DEBUG:
                         process_video_pipeline(self.config, project_cfg)
@@ -315,7 +322,7 @@ class ApiHandlers:
                 else:
                     video_filename: str = os.path.basename(video.filename)
                 # Confine within the project's resources dir (defence in depth; name already basename'd).
-                video_path = utils.safe_path(self.workspace, project_name, 'resources', video_filename)
+                video_path = utils.safePath(self.workspace, project_name, 'resources', video_filename)
                 # Chunk the video because it could be many GB in size. We don't want that in-memory.
                 with open(video_path, 'wb') as fd:
                     while True:
@@ -361,7 +368,7 @@ def process_video_pipeline(cfg: dict, project_config: dict):
     # Defence in depth: even though the request handler sanitizes, never build a path from a
     # raw caller-supplied name here.
     project_name = utils.safeProjectName(project_config["name"])
-    project_path = utils.safe_path(cfg['workspace'], project_name)
+    project_path = utils.safePath(cfg['workspace'], project_name)
 
     try:
         # Reject concurrent operations against the same project rather than racing on its files.

@@ -7,9 +7,14 @@ import time
 import subprocess
 import fcntl
 import random
+import unicodedata
 from contextlib import contextmanager
 from glob import glob
 from kizano.utils import read_yaml, write_yaml
+
+# Maximum lengths for free-text metadata persisted to mkzforge.yml (matches LLM prompt guidance).
+MAX_TITLE_LENGTH = 200
+MAX_DESCRIPTION_LENGTH = 5000
 
 from mkzforge import getLogger, notify
 log = getLogger(__name__)
@@ -53,7 +58,29 @@ def safeProjectName(name: str) -> str:
     safe_name = re.sub(r'[^\x01-\x7F]', '-', safe_name)
     return os.path.basename(safe_name.lower())
 
-def safe_path(base: str, *parts: str) -> str:
+def sanitizeText(value, max_length: int, allow_newlines: bool = False) -> str:
+    '''
+    Filter arbitrary input text into a trusted plain-text string suitable for persisting to
+    mkzforge.yml and rendering downstream (ffmpeg metadata, SVG, web). Apply this at the
+    INPUT boundary (web form, LLM output) so the resulting config can be trusted; we do not
+    re-escape on read.
+
+    - Coerces to str.
+    - Strips Unicode/ASCII control characters (optionally preserving newlines for prose).
+    - Trims surrounding whitespace and truncates to `max_length`.
+    '''
+    text = str(value)
+    if allow_newlines:
+        text = text.replace('\r\n', '\n').replace('\r', '\n')
+        text = ''.join(ch for ch in text if ch == '\n' or unicodedata.category(ch)[0] != 'C')
+    else:
+        text = ''.join(ch for ch in text if unicodedata.category(ch)[0] != 'C')
+    text = text.strip()
+    if len(text) > max_length:
+        text = text[:max_length].rstrip()
+    return text
+
+def safePath(base: str, *parts: str) -> str:
     '''
     Safely join `parts` onto `base`, guaranteeing the resolved path stays within `base`.
     Protects against path traversal (`..`) and absolute-path injection sourced from
