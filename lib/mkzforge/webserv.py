@@ -256,13 +256,15 @@ class ApiHandlers:
         log.info('Receiving upload.')
         # mkzforge.cli.new.gennew will cd into the project directory. On each request, we need to revert that.
         os.chdir(self.workspace)
-        project_name = utils.safeProjectName(project_cfg['name'])
-        # Carry the sanitized name forward so the background pipeline (which builds
-        # its working path from project_config['name']) cannot be path-traversed.
-        project_cfg['name'] = project_name
 
         try:
             project_cfg = json.loads(project_config)
+
+            if 'name' not in project_cfg or not project_cfg['name']:
+                raise cherrypy.HTTPError(400, 'project_name is required')
+            project_name = utils.safeProjectName(project_cfg['name'])
+            del project_cfg['name']
+
             # Filter free-text inputs at the boundary so mkzforge.yml stays trusted downstream.
             if project_cfg.get('title'):
                 project_cfg['title'] = utils.sanitizeText(project_cfg['title'], utils.MAX_TITLE_LENGTH)
@@ -275,8 +277,6 @@ class ApiHandlers:
                 file_ids = json.loads(grive_files)
                 file_names = json.loads(grive_names) if grive_names else []
                 if file_ids:
-                    if not 'name' in project_cfg or not project_cfg['name']:
-                        raise cherrypy.HTTPError(400, 'project_name is required')
                     videos.newProject(resource=project_name) # This will `os.chdir()`.
                     for file_id, file_name in zip(file_ids, file_names):
                         # Untrusted Drive filename: strip any path components to prevent traversal.
@@ -307,8 +307,6 @@ class ApiHandlers:
                 video_list = video_inputs
 
             # Validation
-            if not project_cfg['name']:
-                raise cherrypy.HTTPError(400, 'project_name is required')
             if not video_inputs:
                 raise cherrypy.HTTPError(400, 'At least one video file is required')
 

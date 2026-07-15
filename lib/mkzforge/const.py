@@ -25,4 +25,4 @@ LLM_PROVIDER = os.getenv('LLM_PROVIDER', 'ollama')
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") # If it's set, great, if not, it will be picked up by config.
 
 # Gemini Image Model to use for image generation.
-IMAGE_MODEL_ID = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
+IMAGE_MODEL_ID = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3-pro-image")

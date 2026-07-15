@@ -15,7 +15,7 @@ from PIL import Image
 from mkzforge import getLogger, const, types
 log = getLogger(__name__)
 
-TEMPLATE_SVG = '''<svg width="1024" height="%{canvasHeight}s" viewBox="0 0 1024 %{canvasHeight}s" background="none" xmlns="http://www.w3.org/2000/svg">
+TEMPLATE_SVG = '''<svg width="1024" height="%(canvasHeight)s" viewBox="0 0 1024 %(canvasHeight)s" background="none" xmlns="http://www.w3.org/2000/svg">
     <style>
         .outlined {
             fill: #04547a;
@@ -169,6 +169,7 @@ def generate_template(title: str, orientation: types.Orientation) -> str:
     lines = []
     svgVars = {
         'fontSize': coverInfo["fontSize"],
+        'canvasHeight': round(1024 * aspect_ratio(orientation)),
     }
     for i, line in enumerate(coverInfo['lines']):
         cover = {
@@ -176,7 +177,6 @@ def generate_template(title: str, orientation: types.Orientation) -> str:
             'lineCount': coverInfo["lineCount"],
             'yCoord': coverInfo["yCoords"][i], # Singular because it's only one coordinate.
             'line': html.escape(line), # Singular because it's just the 1 line.
-            'canvasWidth': round(1024 * aspect_ratio(orientation))
         }
         lines.append(TEMPLATE_TEXTLINE % cover)
     svgVars['lines'] = EOL.join(lines)

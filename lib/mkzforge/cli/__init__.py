@@ -72,6 +72,13 @@ class Cli(object):
             help='Print version and exit.',
         )
 
+        options.add_argument(
+            '--debug',
+            action='store_true',
+            dest='debug',
+            help='Run in DEBUG mode. Prints full exceptions and trace stacks when running server instead of generic error.',
+        )
+
         subparsers = options.add_subparsers(dest='action', metavar='command')
 
         # new
@@ -384,6 +391,8 @@ class Cli(object):
             import mkzforge._version
             print(f'mkzforge: {mkzforge._version.__version__}')
             sys.exit(0)
+        if opts.debug:
+            const.DEBUG = True
 
         if not 'LOG_LEVEL' in os.environ:
             os.environ['LOG_LEVEL'] = opts.log_level
