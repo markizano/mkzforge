@@ -5,6 +5,8 @@ Handles OAuth2 authentication and file operations using the Drive v3 API.
 
 import os
 import json
+import threading
+from contextlib import contextmanager
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import Flow
 from google.oauth2.credentials import Credentials
@@ -17,6 +19,41 @@ log = getLogger(__name__)
 
 TOKEN_PATH = os.path.expanduser('~/.config/mkzforge/grive_token.json')
 SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
+
+# The web server runs every request in a CherryPy worker thread, and in DEBUG mode the whole
+# pipeline runs in that thread too. Listing the Drive folder while a download was streaming
+# returned a 500 ("Unable to find the server at www.googleapis.com"), so Drive API calls in this
+# process are serialized through this lock. A threading lock is enough because downloads always
+# run in the request thread, never in the multiprocessing worker.
+_DRIVE_LOCK = threading.Lock()
+
+# A download of a 400 MB upload holds the lock for over a minute. Listing gives up after this many
+# seconds instead of waiting it out, so UI polls don't pile up in the CherryPy thread pool.
+LIST_LOCK_TIMEOUT = 10
+
+
+class DriveBusyError(RuntimeError):
+    '''Raised when the Drive lock stays held by another operation past the caller's timeout.'''
+
+
+@contextmanager
+def _drive_lock(operation: str, timeout: float = -1):
+    '''
+    Hold the process-wide Drive lock for the duration of `operation`.
+    A negative `timeout` waits indefinitely, matching `threading.Lock.acquire()`.
+    Raises DriveBusyError if the lock isn't acquired within `timeout` seconds.
+    '''
+    if not _DRIVE_LOCK.acquire(blocking=False):
+        log.info(f'Google Drive is busy; {operation} is waiting for the Drive lock.')
+        if not _DRIVE_LOCK.acquire(timeout=timeout):
+            log.error(f'Google Drive lock not acquired within {timeout}s for {operation}.')
+            raise DriveBusyError(
+                f'Google Drive is busy with another operation. Retry {operation} shortly.'
+            )
+    try:
+        yield
+    finally:
+        _DRIVE_LOCK.release()
 
 
 def _load_token() -> dict:
@@ -157,7 +194,7 @@ def handle_oauth_callback(cfg: dict, authorization_response: str, redirect_uri: 
     log.info('OAuth2 credentials saved to token file.')
 
 
-def list_folder(cfg: dict) -> list:
+def _list_folder(cfg: dict) -> list:
     '''Lists video files in the configured Google Drive folder.
 
     Uses cfg['google']['folder'] as the logical path, caches the resolved
@@ -205,6 +242,15 @@ def list_folder(cfg: dict) -> list:
     return files
 
 
+def list_folder(cfg: dict) -> list:
+    '''
+    Lists video files in the configured Google Drive folder while holding the Drive lock.
+    Raises DriveBusyError if a download holds the lock longer than LIST_LOCK_TIMEOUT.
+    '''
+    with _drive_lock('listing the Drive folder', timeout=LIST_LOCK_TIMEOUT):
+        return _list_folder(cfg)
+
+
 def _resolve_folder_path(service, folder_path: str) -> str:
     '''Resolves a slash-separated path string to a Google Drive folder ID.'''
     parts = [p for p in folder_path.strip('/').split('/') if p]
@@ -222,7 +268,7 @@ def _resolve_folder_path(service, folder_path: str) -> str:
     return parent_id
 
 
-def download_file(file_id: str, destination: str) -> str:
+def _download_file(file_id: str, destination: str) -> str:
     '''Streams a file from Google Drive to destination using MediaIoBaseDownload.
 
     Returns the destination path on success. Logs progress and a final
@@ -257,3 +303,12 @@ def download_file(file_id: str, destination: str) -> str:
     size = os.path.getsize(destination)
     log.info(f'Saved from GDrive: {destination} ({size} bytes)')
     return destination
+
+
+def download_file(file_id: str, destination: str) -> str:
+    '''
+    Downloads a Drive file while holding the Drive lock.
+    Waits for any in-flight Drive operation to finish rather than failing the upload.
+    '''
+    with _drive_lock(f'downloading file_id={file_id}'):
+        return _download_file(file_id, destination)

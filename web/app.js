@@ -96,6 +96,9 @@ $(document).ready(function() {
             window.location.href = res.auth_url;
           });
         });
+      } else if (xhr.status === 503) {
+        // The server holds a Drive lock while a download streams; listing is deferred, not broken.
+        $('#gdrive-content').html('<p class="info">Google Drive is busy with a download. Reload shortly to see the file list.</p>');
       } else {
         $('#gdrive-content').html('<p class="error">Failed to load Drive file list.</p>');
       }

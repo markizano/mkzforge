@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), '..'
 # Importing into the namespace is sufficient as pytest will find the test cases.
 from mkzforgeunit.build import *
 from mkzforgeunit.config import *
+from mkzforgeunit.drive_lock import *
 from mkzforgeunit.gpu_lock import *
 from mkzforgeunit.webserv import *
 from mkzforgefunc.vertical import *

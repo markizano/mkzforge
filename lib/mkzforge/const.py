@@ -4,7 +4,15 @@ Constants that can be imported thru the project for a central place to soft conf
 
 import os
 
-DEBUG = os.getenv('DEBUG', False)
+def _env_flag(name: str) -> bool:
+    '''
+    Parse a boolean environment variable.
+    `os.getenv()` returns a string, and any non-empty string is truthy, so `DEBUG=0` or
+    `DEBUG=false` used to enable debug mode. Only these explicit values turn a flag on.
+    '''
+    return os.getenv(name, '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+DEBUG = _env_flag('DEBUG')
 
 LANGS = ["auto","af","am","ar","as","az","ba","be","bg","bn","bo","br","bs","ca",
 "cs","cy","da","de","el","en","es","et","eu","fa","fi","fo","fr","gl","gu","ha",
