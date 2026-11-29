@@ -198,6 +198,18 @@ def getVideoDuration(resource: str) -> float:
 
     return float(probe_stream.execute().decode('utf-8').strip())
 
+def parseRotation(probe_output: str) -> int:
+    '''
+    Parse ffprobe rotation output into 0, 90, 180 or 270.
+    ffprobe prints an empty line (or several, one per stream) when there's no rotation, so an
+    empty result means 0. Display matrices report counter-clockwise angles such as -90, which
+    `% 360` maps to 270; orientation only cares whether it's 90 or 270.
+    '''
+    match = re.search(r'-?\d+(?:\.\d+)?', probe_output or '')
+    if not match:
+        return 0
+    return int(round(float(match.group()))) % 360
+
 def getVideoRotation(resource: str) -> int:
     '''
     Detect video rotation from display matrix metadata using ffprobe.
@@ -205,26 +217,22 @@ def getVideoRotation(resource: str) -> int:
     '''
     log.info(f'Detecting rotation for {resource}...')
     try:
-        rotation_output = []
-
-        # Use ffprobe to get rotation metadata
         probe_stream = (
             ffmpeg.FFmpeg(executable=os.getenv('FFPROBE_BIN', "ffprobe"))
             .option('v', 'quiet')
+            # Only the video stream carries rotation; other streams add empty lines.
+            .option('select_streams', 'v:0')
             .option('show_entries', 'stream_tags=rotate:stream_side_data=rotation')
             .option('of', 'csv=p=0')
             .input(resource)
         )
-
         rotation_output = probe_stream.execute().decode('utf-8')
-
-        # Parse rotation value
-        if rotation_output:
-            rotation = int(rotation_output.strip().strip(','))
+        rotation = parseRotation(rotation_output)
+        if rotation:
             log.info(f'Detected rotation: {rotation} degrees for {resource}')
-            return rotation
-        log.debug(f'No rotation metadata found for {resource}')
-        return 0
+        else:
+            log.info(f'No rotation metadata found for {resource}')
+        return rotation
 
     except Exception as e:
         log.warning(f'Could not detect rotation for {resource}: {e}')
@@ -245,7 +253,13 @@ def getVideoOrientation(resource: str) -> types.Orientation:
             .option('of', 'csv=p=0')
             .input(resource)
         )
-        width, height = map(int, probe_stream.execute().decode('utf-8').strip().split(','))
+        probe_output = probe_stream.execute().decode('utf-8')
+        # Files with a display matrix print a trailing comma ("1920,1080,"), which broke a plain
+        # split(',') and made rotated phone videos fall back to landscape. Take the first two ints.
+        dimensions = [int(n) for n in re.findall(r'\d+', probe_output)[:2]]
+        if len(dimensions) != 2:
+            raise ValueError(f'unexpected ffprobe width,height output: {probe_output!r}')
+        width, height = dimensions
         rotation = getVideoRotation(resource)
         if rotation in (90, 270):
             width, height = height, width
