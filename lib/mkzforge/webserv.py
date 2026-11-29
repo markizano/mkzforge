@@ -110,6 +110,10 @@ class GriveHandlers:
         try:
             files = grive.list_folder(self.config)
             return {'files': files}
+        except grive.DriveBusyError as e:
+            # A download holds the Drive lock. 503 tells the UI to retry instead of reporting a fault.
+            log.warning(f'Drive folder listing deferred: {e}')
+            raise cherrypy.HTTPError(503, str(e))
         except Exception as e:
             log.error(f'Failed to list Drive folder: {e}', exc_info=True)
             raise cherrypy.HTTPError(500, _client_error(e))
