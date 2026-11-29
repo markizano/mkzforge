@@ -76,6 +76,24 @@ in `/etc/mkzforge/config.yml` or on a user-basis in `~/.config/mkzforge/config.y
 - Description: Controls whether `mkzforge` will delete the MP4 files after successfully converting
   them to a compressed MKV format.
 
+### .mkzforge.defaults.metadata
+
+- Type: dict
+- Default: `{}`
+- Description: Metadata every new video config in this project starts with. `mkzforge normalize`
+  generates a `title` or `description` only when this mapping (or the video's own metadata)
+  leaves it empty. Use `-f` or `--force` to regenerate anyway.
+
+```yaml
+name: job-op-scam
+mkzforge:
+  defaults:
+    metadata:
+      title: Job Opportunity Scam
+      description: Don't fall for this "job opportunity".
+videos: []
+```
+
 ### .mkzforge.log_level
 
 - Type: str
