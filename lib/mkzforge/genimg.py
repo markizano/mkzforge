@@ -10,6 +10,7 @@ from subprocess import Popen
 import html
 import textwrap
 from google import genai
+from google.genai import types as genai_types
 from PIL import Image
 
 from mkzforge import getLogger, const, types
@@ -67,7 +68,7 @@ def _calculate_canvas(orientation: types.Orientation) -> dict:
     Calculate the canvas size, avaialble preview and safe coordinates.
     '''
     canvas_w = 1024
-    canvas_h = 1024 * aspect_ratio(orientation)
+    canvas_h = 1024 * canvas_height_ratio(orientation)
     visible_h = 0.8 * canvas_h
     border = 18
     return {
@@ -116,11 +117,20 @@ def _max_font_width_fit(longest_line_chars: int, orientation: types.Orientation)
     n = max(1, longest_line_chars)
     return int(canvas['available_w'] // (n * canvas['char_aspect']))
 
-def aspect_ratio(orientation: types.Orientation) -> float:
+def canvas_height_ratio(orientation: types.Orientation) -> float:
     '''
-    Calculate the aspect ratio given the orientation.
+    Height-to-width ratio of the 1024px-wide thumbnail canvas.
+    Callers multiply the width by this value, so portrait needs 16/9 (1024x1820) and landscape
+    needs 9/16 (1024x576). These used to be swapped, which made portrait templates wide.
     '''
-    return 9/16 if orientation == 'portrait' else 16/9
+    return 16/9 if orientation == 'portrait' else 9/16
+
+def image_aspect_ratio(orientation: types.Orientation) -> str:
+    '''
+    Gemini `ImageConfig.aspect_ratio` (width:height) for the orientation.
+    Without it, the image model returns a square 1024x1024 image whatever the template shape.
+    '''
+    return '9:16' if orientation == 'portrait' else '16:9'
 
 def compute_thumbnail_typography(title: str, orientation: types.Orientation) -> dict:
     """
@@ -169,7 +179,7 @@ def generate_template(title: str, orientation: types.Orientation) -> str:
     lines = []
     svgVars = {
         'fontSize': coverInfo["fontSize"],
-        'canvasHeight': round(1024 * aspect_ratio(orientation)),
+        'canvasHeight': round(1024 * canvas_height_ratio(orientation)),
     }
     for i, line in enumerate(coverInfo['lines']):
         cover = {
@@ -207,9 +217,14 @@ def generate_thumbnail(title: str, content: str, orientation: types.Orientation)
     log.info('Image loaded.')
 
     prompt = IMAGE_PROMPT % {'content': content}
+    aspect = image_aspect_ratio(orientation)
+    log.info(f'Requesting a {aspect} ({orientation}) thumbnail from {const.IMAGE_MODEL_ID}.')
     result = getClient().models.generate_content(
         model=const.IMAGE_MODEL_ID,
         contents=[prompt, src_img],
+        config=genai_types.GenerateContentConfig(
+            image_config=genai_types.ImageConfig(aspect_ratio=aspect),
+        ),
     )
 
     image_parts = [
@@ -223,4 +238,7 @@ def generate_thumbnail(title: str, content: str, orientation: types.Orientation)
     if image_parts:
         image = Image.open(io.BytesIO(image_parts[0])) # type: ignore
         image.save(thumbnail)
+        log.info(f'Saved {image.width}x{image.height} thumbnail to {thumbnail}')
+    else:
+        log.error(f'{const.IMAGE_MODEL_ID} returned no image; {thumbnail} was not written.')
     return thumbnail

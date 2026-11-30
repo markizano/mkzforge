@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), '..'
 from mkzforgeunit.build import *
 from mkzforgeunit.config import *
 from mkzforgeunit.metadata_defaults import *
+from mkzforgeunit.orientation import *
 from mkzforgeunit.drive_lock import *
 from mkzforgeunit.gpu_lock import *
 from mkzforgeunit.webserv import *
