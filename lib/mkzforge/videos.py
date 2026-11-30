@@ -41,8 +41,8 @@ def newProject(resource: str) -> int:
 def newVideo(resource: str|list[dict]) -> dict:
     '''
     Generate a video config to append to the mkzforge.yml configuration.
-    If title or description are empty in the config defaults, they will be auto-generated from
-    subtitles.
+    Metadata starts from `.mkzforge.defaults.metadata` in mkzforge.yml. A title or description
+    missing from those defaults gets generated from the subtitles later in the pipeline.
 
     Returns: The video configuration you can add to `mkzforge.yml`.
     Notes: Accepts string mostly. In the case a list of dictionaries is provided, assumes the data
@@ -59,10 +59,13 @@ def newVideo(resource: str|list[dict]) -> dict:
     else:
         vidinput = resource
         output = f'build/{utils.name()}.mp4'
+    metadata = utils.defaultMetadata()
+    if metadata:
+        log.info(f'Seeding metadata from .mkzforge.defaults.metadata: {sorted(metadata)}')
     return {
         'input': vidinput,
         'output': output,
-        'metadata': {},
+        'metadata': metadata,
         'attributes': [],
         'movflags': ['+faststart'],
     }

@@ -81,7 +81,9 @@ def generateMetadata(video_cfg: dict, md_type: Literal['title', 'description'], 
             value = utils.sanitizeText(response.content, utils.MAX_DESCRIPTION_LENGTH, allow_newlines=True)
         if md_type == 'title' and  len(value.split()) > 5:
             log.warning(f'TITLE longer than 5 words, re-generating: {value}')
-            value = generateMetadata(video_cfg, 'title', **kwargs)
+            # The recursive call stores the new title itself and returns video_cfg. Assigning that
+            # return value to `value` used to set the title to the video_cfg dict.
+            return generateMetadata(video_cfg, 'title', **kwargs)
     except Exception as e:
         log.error(f'Exception generating {md_type}: {e}')
         value = ''

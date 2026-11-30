@@ -137,10 +137,40 @@ def load(path_prefix: str = '.') -> dict:
 def save(videos: list[dict]) -> None:
     '''
     Write mkzforge.yml updates to disk.
+    Replaces `videos` and `name`; every other top-level key already in the file is kept.
     '''
     log.info('Writing out mkzforge.yml configuration...')
-    write_yaml('mkzforge.yml', { 'name': name(), 'videos': videos })
+    # Writing only `name` and `videos` used to drop `.mkzforge` (including
+    # `.mkzforge.defaults.metadata`) on the first save of every run, so carry other keys forward.
+    existing = read_yaml('mkzforge.yml') if os.path.exists('mkzforge.yml') else None
+    if not isinstance(existing, dict):
+        existing = {}
+    preserved = {k: v for k, v in existing.items() if k not in ('name', 'videos')}
+    write_yaml('mkzforge.yml', { 'name': name(), **preserved, 'videos': videos })
     log.info('Done writing out mkzforge.yml configuration!')
+
+def defaultMetadata() -> dict:
+    '''
+    Read `.mkzforge.defaults.metadata` from the project's mkzforge.yml.
+    Returns a new dict on every call, so video configs never share one object; a shared object
+    would make the YAML dumper emit anchors and aliases into mkzforge.yml.
+    Returns {} when the file, the key, or a usable value is missing.
+    '''
+    if not os.path.exists('mkzforge.yml'):
+        return {}
+    try:
+        mkzforge_cfg = read_yaml('mkzforge.yml')
+    except Exception as e:
+        log.error(f'Could not read mkzforge.yml for default metadata: {e}')
+        return {}
+    if not isinstance(mkzforge_cfg, dict):
+        return {}
+    defaults = ((mkzforge_cfg.get('mkzforge') or {}).get('defaults') or {}).get('metadata') or {}
+    if not isinstance(defaults, dict):
+        log.warning('Ignoring .mkzforge.defaults.metadata: expected a mapping.')
+        return {}
+    # The schema types metadata values as strings; drop empty values so they still get generated.
+    return {k: str(v) for k, v in defaults.items() if v is not None and str(v).strip()}
 
 def getMP4s() -> list[str]:
     '''
