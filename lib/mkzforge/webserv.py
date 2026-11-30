@@ -315,7 +315,7 @@ class ApiHandlers:
                 raise cherrypy.HTTPError(400, 'At least one video file is required')
 
             videos.newProject(resource=project_name)
-            log.info(f'Got JSON project config: {project_cfg}')
+            log.info(f'Got JSON project config: {utils.redact(project_cfg)}')
 
             for i, video in enumerate(video_list):
                 log.info(f'Received video {video.filename} uploading...')
@@ -376,7 +376,7 @@ def process_video_pipeline(cfg: dict, project_config: dict):
         # Reject concurrent operations against the same project rather than racing on its files.
         with utils.project_lock(project_path):
             os.chdir(project_path)
-            log.info(f'Process config: {project_config}')
+            log.info(f'Process config: {utils.redact(project_config)}')
             _run_pipeline(cfg, project_config)
     except RuntimeError as e:
         log.error(f'Could not start pipeline for {project_name}: {e}')
@@ -418,11 +418,11 @@ def _run_pipeline(cfg: dict, project_config: dict):
         utils.save(mkzforge_cfg['videos'])
         log.info('Video(s) normalized and added to `mkzforge.yml` config.')
 
-        log.info(f'In-memory project config: {project_config}')
-        log.info(f'In-memory MKZ config: {mkzforge_cfg}')
+        log.info(f'In-memory project config: {utils.redact(project_config)}')
+        log.info(f'In-memory MKZ config: {utils.redact(mkzforge_cfg)}')
 
         log.info('Building compiled final video result.')
-        log.debug(f'Build config: {mkzforge_cfg}')
+        log.debug(f'Build config: {utils.redact(mkzforge_cfg)}')
         videos.compileVideo(video_cfg, **cfg)
 
         # Send success notification

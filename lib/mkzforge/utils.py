@@ -16,6 +16,20 @@ from kizano.utils import read_yaml, write_yaml
 MAX_TITLE_LENGTH = 200
 MAX_DESCRIPTION_LENGTH = 5000
 
+# Placeholder written in place of a secret when a config is logged.
+REDACTED = '***REDACTED***'
+# Key words that mark a value as a secret. Keys are matched by whole words (see `_isSecretKey`)
+# rather than substrings, so keys such as `max_tokens` or `tokenizer` stay readable in logs.
+_SECRET_WORDS = frozenset({
+    'secret', 'secrets', 'password', 'passwd', 'passphrase', 'token', 'credential',
+    'credentials', 'apikey', 'authorization', 'cookie',
+})
+# Two-word keys that are secrets even though neither word is on its own, e.g. `api_key`.
+_SECRET_PAIRS = frozenset({
+    ('api', 'key'), ('private', 'key'), ('access', 'key'), ('signing', 'key'),
+    ('encryption', 'key'), ('session', 'key'),
+})
+
 from mkzforge import getLogger, notify
 log = getLogger(__name__)
 
@@ -125,6 +139,32 @@ def getInputIndex(videos: list[dict], artifact: str) -> int|None:
             if inputVid['i'] == artifact:
                 return i
     return None
+
+def _isSecretKey(key) -> bool:
+    '''
+    True when a mapping key names a secret, such as `api_key`, `client_secret`, `refresh_token`
+    or `apiKey`. camelCase is split before matching so `clientSecret` matches too.
+    '''
+    words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', str(key)).lower()
+    parts = [w for w in re.split(r'[^a-z0-9]+', words) if w]
+    if any(w in _SECRET_WORDS for w in parts):
+        return True
+    return any(pair in _SECRET_PAIRS for pair in zip(parts, parts[1:]))
+
+def redact(data):
+    '''
+    Return a copy of `data` that is safe to log: the value of every secret-named key, at any
+    depth in dicts, lists and tuples, becomes `REDACTED`. The input isn't modified.
+    Empty values (None or '') stay as they are, so the log still shows a secret is unset.
+    '''
+    if isinstance(data, dict):
+        return {
+            k: REDACTED if _isSecretKey(k) and v not in (None, '') else redact(v)
+            for k, v in data.items()
+        }
+    if isinstance(data, (list, tuple)):
+        return type(data)(redact(v) for v in data)
+    return data
 
 def load(path_prefix: str = '.') -> dict:
     '''
