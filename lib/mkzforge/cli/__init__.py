@@ -12,7 +12,7 @@ from argparse import ArgumentParser, RawTextHelpFormatter
 from kizano import getLogger
 log = getLogger(__name__)
 
-from mkzforge import types, const
+from mkzforge import types, const, utils
 import mkzforge.cli.new as new
 import mkzforge.cli.normalize as normalize
 import mkzforge.cli.build as build
@@ -44,7 +44,7 @@ class Cli(object):
     def __init__(self, config: dict):
         self.config = config
         self.getOptions()
-        log.debug(f'Final config: {self.config}')
+        log.debug(f'Final config: {utils.redact(self.config)}')
 
     def getOptions(self) -> None:
         '''
@@ -425,7 +425,7 @@ class Cli(object):
         if not action:
             log.error('Invalid action: %s', self.config['action'])
             return 1
-        log.info(f'Executing action: {action} with config: {self.config}')
+        log.info(f'Executing action: {action} with config: {utils.redact(self.config)}')
         signal(SIGINT, interrupt)
         return action(self.config)
 
