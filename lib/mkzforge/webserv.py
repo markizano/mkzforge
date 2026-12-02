@@ -288,11 +288,12 @@ class ApiHandlers:
                         destination = utils.safePath(self.workspace, project_name, 'resources', safe_file_name)
                         grive.download_file(file_id, destination)
                     if const.DEBUG:
-                        process_video_pipeline(self.config, project_cfg)
+                        process_video_pipeline(project_name, self.config, project_cfg)
                     else:
                         proc = multiprocessing.Process(
+                            name=project_name,
                             target=process_video_pipeline,
-                            args=(self.config, project_cfg),
+                            args=(project_name, self.config, project_cfg),
                             daemon=True
                         )
                         proc.start()
@@ -347,7 +348,7 @@ class ApiHandlers:
                     )
                     process.start()
 
-                log.info(f'Started background processing for project: {project_cfg["name"]}')
+                log.info(f'Started background processing for project: {project_name}')
 
             return {
                 'status': 'success',
@@ -360,16 +361,15 @@ class ApiHandlers:
             log.error(f'Failed to process upload: {e}', exc_info=True)
             raise cherrypy.HTTPError(500, _client_error(e))
 
-def process_video_pipeline(cfg: dict, project_config: dict):
+def process_video_pipeline(project_name: str, cfg: dict, project_config: dict):
     '''
     Background worker for video processing.
     Uses built-in mkzforge interfaces instead of shell commands.
     '''
 
-    log.info(f'Starting video pipeline for project: {project_config["name"]}')
+    log.info(f'Starting video pipeline for project: {project_name}')
     # Defence in depth: even though the request handler sanitizes, never build a path from a
     # raw caller-supplied name here.
-    project_name = utils.safeProjectName(project_config["name"])
     project_path = utils.safePath(cfg['workspace'], project_name)
 
     try:
