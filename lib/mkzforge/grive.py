@@ -5,6 +5,7 @@ Handles OAuth2 authentication and file operations using the Drive v3 API.
 
 import os
 import json
+import hashlib
 import threading
 from contextlib import contextmanager
 from google.auth.transport.requests import Request
@@ -268,13 +269,72 @@ def _resolve_folder_path(service, folder_path: str) -> str:
     return parent_id
 
 
+# Drive file checksums, strongest first. Drive offers no SHA-512; SHA-1 and MD5 are fallbacks for
+# the rare file where Drive returns no SHA-256 ("if available" in the Drive API docs).
+CHECKSUM_FIELDS = (
+    ('sha256Checksum', 'sha256'),
+    ('sha1Checksum', 'sha1'),
+    ('md5Checksum', 'md5'),
+)
+DRIVE_METADATA_FIELDS = 'name,size,' + ','.join(field for field, _ in CHECKSUM_FIELDS)
+# Read size for hashing local files; large enough to keep a 400 MB video to a few hundred reads.
+HASH_CHUNK_SIZE = 1024 * 1024
+
+
+def _expected_checksum(metadata: dict) -> tuple[str, str] | None:
+    '''Return (hashlib algorithm, hex digest) for the strongest checksum Drive provided.'''
+    for field, algorithm in CHECKSUM_FIELDS:
+        if metadata.get(field):
+            return algorithm, metadata[field].lower()
+    return None
+
+
+def _file_digest(path: str, algorithm: str) -> str:
+    '''Hex digest of a local file, read in chunks so large videos don't load into memory.'''
+    digest = hashlib.new(algorithm)
+    with open(path, 'rb') as fd:
+        for chunk in iter(lambda: fd.read(HASH_CHUNK_SIZE), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _matches_drive_file(path: str, metadata: dict) -> bool:
+    '''
+    True when the local file at `path` has the same size and checksum as the Drive file.
+    The size check runs first, so a partial or different file is rejected without hashing it.
+    Returns False when Drive provides no checksum, because the file can't be confirmed.
+    '''
+    if not os.path.isfile(path):
+        return False
+    expected_size = metadata.get('size')
+    local_size = os.path.getsize(path)
+    if expected_size is not None and local_size != int(expected_size):
+        log.info(f'{path} is {local_size} bytes; Drive reports {expected_size} bytes.')
+        return False
+    expected = _expected_checksum(metadata)
+    if expected is None:
+        log.warning(f'Google Drive returned no checksum for {metadata.get("name", path)}; '
+                    'the file cannot be verified.')
+        return False
+    algorithm, expected_digest = expected
+    actual_digest = _file_digest(path, algorithm)
+    if actual_digest != expected_digest:
+        log.info(f'{path} {algorithm} {actual_digest} does not match Drive ({expected_digest}).')
+        return False
+    log.info(f'{path} matches Drive {algorithm} checksum {expected_digest}.')
+    return True
+
+
 def _download_file(file_id: str, destination: str) -> str:
     '''Streams a file from Google Drive to destination using MediaIoBaseDownload.
 
-    Returns the destination path on success. Logs progress and a final
-    "Saved from GDrive: {path} ({size} bytes)" line on completion.
+    Skips the download when `destination` already holds the same file, by size and checksum.
+    Otherwise it downloads to `destination + '.part'`, verifies the result against Drive's size and
+    checksum, then renames it into place, so an interrupted or corrupted download never sits at
+    `destination` looking complete.
+
+    Returns the destination path. Raises RuntimeError when the downloaded file doesn't match.
     '''
-    log.info(f'Downloading GDrive file_id={file_id} to {destination}')
     creds = _get_credentials()
     if creds is None:
         raise RuntimeError('Not authenticated with Google Drive.')
@@ -286,19 +346,39 @@ def _download_file(file_id: str, destination: str) -> str:
         _save_token(token_data)
 
     service = build('drive', 'v3', credentials=creds)
-    request = service.files().get_media(fileId=file_id)  # pylint: disable=no-member
+    files = service.files()  # pylint: disable=no-member
+    metadata = files.get(fileId=file_id, fields=DRIVE_METADATA_FIELDS).execute()
 
+    if _matches_drive_file(destination, metadata):
+        log.info(f'Skipping GDrive download file_id={file_id}: {destination} is already complete.')
+        return destination
+
+    log.info(f'Downloading GDrive file_id={file_id} to {destination}')
     dest_dir = os.path.dirname(destination)
     if dest_dir:
         os.makedirs(dest_dir, exist_ok=True)
 
-    with open(destination, 'wb') as fd:
-        downloader = MediaIoBaseDownload(fd, request)
-        done = False
-        while not done:
-            status, done = downloader.next_chunk()
-            if status:
-                log.info(f'GDrive download {file_id}: {int(status.progress() * 100)}%')
+    partial = f'{destination}.part'
+    try:
+        with open(partial, 'wb') as fd:
+            downloader = MediaIoBaseDownload(fd, files.get_media(fileId=file_id))
+            done = False
+            while not done:
+                status, done = downloader.next_chunk()
+                if status:
+                    log.info(f'GDrive download {file_id}: {int(status.progress() * 100)}%')
+
+        # Only an unverifiable file (no checksum from Drive) is accepted without a checksum match;
+        # _matches_drive_file has already logged a warning for it.
+        if not _matches_drive_file(partial, metadata) and _expected_checksum(metadata) is not None:
+            raise RuntimeError(f'Downloaded GDrive file_id={file_id} does not match its Drive '
+                               'size or checksum.')
+        os.replace(partial, destination)
+    except Exception as e:
+        log.error(f'GDrive download failed for file_id={file_id} to {destination}: {e}')
+        if os.path.exists(partial):
+            os.unlink(partial)
+        raise
 
     size = os.path.getsize(destination)
     log.info(f'Saved from GDrive: {destination} ({size} bytes)')
