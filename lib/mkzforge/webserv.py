@@ -296,7 +296,7 @@ class ApiHandlers:
                             daemon=True
                         )
                         proc.start()
-                    log.info(f'Started background processing for project: {project_cfg["name"]}')
+                    log.info(f'Started background processing for project: {project_name}')
                     return {
                         'status': 'success',
                         'message': 'Drive files queued. Processing started in background.',
